@@ -26,6 +26,9 @@ const PROFILE = [
   ['agents', 'default_subagent_model', '"gpt-6.2-sol"'],
   ['agents', 'default_subagent_reasoning_effort', '"medium"'],
 ];
+// claude-mem's search reads every project on the machine, so the profile turns its MCP server off. What this
+// project remembers still arrives at session start, through claude-mem's hooks.
+const memSearchOff = (config) => [...(config || '').matchAll(/^\s*\[plugins\."(claude-mem@[^"]+)"\]/gm)].map((m) => [`plugins."${m[1]}".mcp_servers.mcp-search`, 'enabled', 'false']);
 const FALLBACK = 'project_doc_fallback_filenames';
 
 const BLOCK = /\n*<!-- claude-camp:start -->[\s\S]*?<!-- claude-camp:end -->\n?/;
@@ -166,7 +169,7 @@ function installPlan(project, env, { force = false } = {}) {
   put(p.config, config);
 
   let profile = read(p.profile) || '';
-  for (const [table, key, literal] of PROFILE) {
+  for (const [table, key, literal] of [...PROFILE, ...memSearchOff(config)]) {
     const id = `${table}|${key}`, have = locate(profile, table, key).value;
     if (have !== null && have !== literal && have !== wrote[id]) { notes.push(`· ${cx.PROFILE}.config.toml: kept your ${key} = ${have}`); continue; }
     profile = have === literal ? profile : tomlSet(profile, table, key, literal);
@@ -318,6 +321,11 @@ async function status(project, env = process.env, { list } = {}) {
   say((read(p.config) || '').includes('"CLAUDE.md"'), `Codex ${(read(p.config) || '').includes('"CLAUDE.md"') ? 'reads' : 'does NOT read'} CLAUDE.md where there is no AGENTS.md`);
   const off = PROFILE.filter(([t, k, l]) => locate(profile, t, k).value !== l).map(([, k]) => k);
   say(!!profile, profile ? `profile \`codex -p ${cx.PROFILE}\`${off.length ? ` (yours, not camp's: ${off.join(', ')})` : ''}` : `profile ${cx.PROFILE} missing`);
+  const search = memSearchOff(read(p.config));
+  if (search.length) {
+    const closed = search.every(([t, k, l]) => locate(profile, t, k).value === l);
+    say(closed, closed ? `claude-mem search (all projects) is off with \`-p ${cx.PROFILE}\`; plain \`codex\` still has it` : `claude-mem search can read every project from \`-p ${cx.PROFILE}\` — run \`codex install --yes\``);
+  }
   const on = cx.optedIn(project, env);
   out.push(on ? '✅ this project is opted in' : `· this project is ${cx.registry(env).declined.includes(cx.mainCheckout(project)) ? 'declined' : 'not opted in'}`);
   if (on) {

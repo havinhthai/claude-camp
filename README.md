@@ -241,7 +241,7 @@ node <claude-camp>/scripts/camp.js codex remove              # everything camp a
 
 ### Shared memory
 
-With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool can search what the other recorded. Its search covers every project on the machine unless a query names one; camp tells Codex to name one, but that is an instruction, not a barrier.
+With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool starts a session with what both recorded about this project. Its search tool covers every project on the machine, so the `camp` profile turns it off in Codex; Claude Code keeps it. Plain `codex` (without `-p camp`) still has it. This removes the tool; it doesn't lock the data: claude-mem's database stays readable to any program you run, Codex included.
 
 ## Optional tools
 

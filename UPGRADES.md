@@ -514,6 +514,6 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 **Known gaps:**
 - Windows: CI only. The full import is turned off there (openai/codex-plugin-cc#618), so Windows always gets the brief.
 - Redaction goes by assignment name, known key formats and secret file names. A secret outside those (a password written in a sentence, say) reaches Codex. It also masks some harmless values, such as `key: "username"`.
-- claude-mem search from Codex covers every project unless the query names one. Camp's persona asks for `project`, which is an instruction, not a barrier.
+- claude-mem search covers every project, so the `camp` profile disables its MCP server (`[plugins."claude-mem@…".mcp_servers.mcp-search] enabled = false`); session-start memory comes from hooks and is unaffected. Plain `codex` still has the tool, and the sandbox doesn't stop a command from reading claude-mem's database.
 - Hook approvals are keyed by position. If a tool registered before camp is removed, Codex asks again.
 - Camp's command rules and the `CLAUDE.md` fallback apply to every Codex session, not only opted-in projects.

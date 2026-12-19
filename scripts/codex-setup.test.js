@@ -101,6 +101,20 @@ test('what Codex or the user added to the profile survives update and removal', 
   assert.strictEqual(fs.readFileSync(w.p.profile, 'utf8'), `model_reasoning_effort = "low"\n${trust}`);
 });
 
+test('claude-mem search is turned off in the profile only, and status says when it is not', async () => {
+  const mem = '[plugins."claude-mem@claude-mem-local"]\nenabled = true\n';
+  const w = world({ 'config.toml': mem }), table = 'plugins."claude-mem@claude-mem-local".mcp_servers.mcp-search';
+  install(w);
+  assert.strictEqual(setup.locate(fs.readFileSync(w.p.profile, 'utf8'), table, 'enabled').value, 'false');
+  assert.ok(fs.readFileSync(w.p.config, 'utf8').endsWith(mem));
+  const status = () => setup.status(w.project, w.env, { list: async () => [] });
+  assert.match(await status(), /✅ claude-mem search \(all projects\) is off/);
+  fs.writeFileSync(w.p.profile, setup.tomlDelete(fs.readFileSync(w.p.profile, 'utf8'), table, 'enabled')); // claude-mem added after camp looks the same
+  assert.match(await status(), /⚠️ claude-mem search can read every project/);
+  install(w); remove(w);
+  assert.ok(!fs.existsSync(w.p.profile));
+});
+
 test('a script edited after install is flagged, never overwritten or deleted without --force', async () => {
   const w = world();
   install(w);
