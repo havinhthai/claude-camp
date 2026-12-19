@@ -159,13 +159,29 @@ const ownVersion = () => (read(__filename).match(/^\/\/ claude-camp: \S+ v([\d.]
 
 // ---- resume ---------------------------------------------------------------------------------------
 
-// Best effort, not a guarantee: the brief also leaves raw tool output out.
+// Best effort, not a guarantee: the brief also leaves raw tool output out. When unsure, it masks.
+// The patterns start at the keyword, not at the name, so a megabyte of base64 stays linear.
+const ENV_SECRET = /((?:KEY|SECRET|TOKEN|PASS|PWD|CREDENTIAL|AUTH)[A-Z0-9_]{0,64}=(?!=)["'`]?)[^\s"'`]+/g; // NAME=value
+const NAMED_SECRET = new RegExp([
+  // any name with a secret word in it, minus the everyday words that only look like one
+  /((?:key(?!board|word|frame|note)|secret|token(?!i[sz])|pass(?!port|eng|iv|age|ed\b|es\b|ing\b)|pwd|credential|auth(?!or(?!i[sz])))[\w$.-]{0,64})/,
+  // : or = or =>, with the name's closing quote and a type annotation; not ==, ::
+  /((?:\\*["'`])?\]?\??\s*(?::\s*[\w.[\]|<> ]{1,40}=(?![=>])|=>|:(?!:)|=(?![=>]))\s*)/,
+  // a quoted value (a cut-off one too), or a bare one that isn't code: a.b.c, call(, index[, a type
+  /(?:(\\*["'`])((?:(?!\3)(?:\\.|[^\\\n])){6,})|(?![A-Za-z_$]+(?:\??\.[A-Za-z_$]+)+(?![\w$.-])|[A-Za-z_$.?]*[([<{]|(?:string|number|boolean|unknown|undefined)\b)((?:(?:Bearer|Basic|Token)\s+)?[^\s"'`,}]{6,}))/,
+].map((r) => r.source).join(''), 'gi');
 const redact = (s) => s
   .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[REDACTED]')
   .replace(/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|npm_\w{30,}|xox[abeoprs]-[\w-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '[REDACTED]')
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@]+@/gi, '$1[REDACTED]@')
   .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]{12,}/g, '$1 [REDACTED]')
-  .replace(/((?:api[_-]?key|access[_-]?key|token|secret|passw(?:or)?d|pwd)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi, '$1[REDACTED]');
+  .replace(/\b[rsp]k_(?:live|test)_\w+|\b\d{8,10}:[\w-]{35}(?![\w-])|\b0x[0-9a-f]{64}\b|\bdjango-insecure-[^\s"']+/gi, '[REDACTED]')
+  .replace(ENV_SECRET, '$1[REDACTED]')
+  .replace(NAMED_SECRET, (m, name, sep, quote, quoted, bare, at, all) => {
+    if (bare && /tokens$/i.test(name) && /^[\d_]+$/.test(bare)) return m; // a count
+    if (bare && /^[A-Za-z_$][\w$]*;?$/.test(bare) && /\b(?:const|let|var)\s+[\w$]*$/.test(all.slice(Math.max(0, at - 80), at))) return m; // a variable
+    return quote ? `${name}${sep}${quote}[REDACTED]` : `${name}${sep}[REDACTED]`;
+  });
 
 // Both formats are internal to their tools: unknown records are counted, never fatal.
 function parse(tool, text) {
@@ -295,11 +311,26 @@ function appServer(cwd, run, { bin = 'codex', timeout = 60000, env = process.env
 
 // Codex's own importer with exactly ONE session. Not the `/import` screen: that one preselects the last
 // 30 days of every project plus settings, plugins and MCP servers.
+const SECRET_FILE = /(?<!\bprocess|\bmeta)\.env(?!iron)|\.pem\b|[\w*-]\.key\b|credentials|secret/i;
+const OMITTED = '[omitted: secret file]';
+// The fields of a tool call that say what it touches; prose and file bodies don't count.
+const touchesSecret = (input) => Object.entries(input || {}).some(([k, v]) => !/^(prompt|description|content|old_string|new_string|edits|query|todos)$/.test(k) && SECRET_FILE.test(typeof v === 'string' ? v : JSON.stringify(v) || ''));
+
 // Codex imports only sessions it finds under ~/.claude/projects, and Claude's store stays read-only: the
 // copy it gets, with every string redacted (a line that isn't JSON is dropped), sits in a temporary HOME.
 function masked(session) {
   const scrub = (v) => (typeof v === 'string' ? redact(v) : Array.isArray(v) ? v.map(scrub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)])) : v);
-  const lines = read(session).split('\n').flatMap((l) => { try { return l.trim() ? [JSON.stringify(scrub(JSON.parse(l)))] : []; } catch { return []; } });
+  const rows = read(session).split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } });
+  const blocks = (r) => (Array.isArray(r?.message?.content) ? r.message.content : []);
+  const hidden = new Set(rows.flatMap(blocks).filter((b) => b?.type === 'tool_use' && touchesSecret(b.input)).map((b) => b.id));
+  for (const r of rows) {
+    for (const b of blocks(r)) {
+      if (b?.type === 'tool_result' && hidden.has(b.tool_use_id)) { b.content = OMITTED; if (r.toolUseResult) r.toolUseResult = OMITTED; }
+      if (b?.type === 'tool_use' && hidden.has(b.id)) for (const k of ['content', 'old_string', 'new_string', 'edits']) if (b.input[k]) b.input[k] = OMITTED; // written, not read: same secret
+    }
+    if (r?.attachment && SECRET_FILE.test(r.attachment.filename || '')) r.attachment.content = OMITTED; // @file mention
+  }
+  const lines = rows.map((r) => JSON.stringify(scrub(r)));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'camp-import-'));
   const file = path.join(home, '.claude', 'projects', path.basename(path.dirname(session)), path.basename(session));
   fs.mkdirSync(path.dirname(file), { recursive: true });

@@ -158,6 +158,53 @@ test('private keys, cloud keys and tokens are redacted', () => {
   assert.strictEqual(cx.redact('the tokenizer counts 12 tokens: fine'), 'the tokenizer counts 12 tokens: fine');
 });
 
+const HEX = 'ab12'.repeat(16), TELEGRAM = `123456789:AAH${'x'.repeat(32)}`, STRIPE = `_live_${'a1B2'.repeat(6)}`; // built here so no scanner sees a key
+for (const [shape, text, secret] of [
+  ['Stripe key by name', `STRIPE_SECRET_KEY=sk${STRIPE}`, STRIPE],
+  ['Stripe key, bare', `it was rk${STRIPE}.`, STRIPE],
+  ['Django SECRET_KEY', "SECRET_KEY = 'x9$k2!(abc def)#'", 'x9$k2'],
+  ['Django default', "SECRET_KEY = config('K', default='django-insecure-x9$k2')", 'x9$k2'],
+  ['ENCRYPTION_KEY', 'ENCRYPTION_KEY=abcdef,0123456789', '0123456789'],
+  ['PRIVATE_KEY in hex', `PRIVATE_KEY=0x${HEX}`, HEX],
+  ['64-hex key, bare', `wallet 0x${HEX} here`, HEX],
+  ['Telegram token, bare', `bot ${TELEGRAM} works`, 'AAH'],
+  ['short env value', 'DB_PASS=abc1', 'abc1'],
+  ['YAML', 'db_password: hunter2hunter', 'hunter2'],
+  ['JSON inside a string', '{\\"authToken\\":\\"hunter2hunter\\"}', 'hunter2'],
+  ['quote inside the value', '"password":"hunter2\\"tail99"', 'tail99'],
+  ['typed constant', 'api_key: str = "hunter2hunter"', 'hunter2'],
+  ['PHP array', "'password' => 'hunter2hunter'", 'hunter2'],
+  ['Authorization header', 'Authorization: Token hunter2hunter', 'hunter2'],
+  ['inside another value', 'url="https://x.dev?access_token=hunter2hunter"', 'hunter2'],
+  ['cut-off output', 'CLIENT_SECRET = "hunter2hunter', 'hunter2'],
+]) test(`redacted: ${shape}`, () => { const r = cx.redact(text); assert.ok(r.includes('[REDACTED]') && !r.includes(secret), r); });
+
+test('ordinary code is left alone', () => {
+  for (const s of ['const key = obj.key', 'const key = cacheKey;', 'const tokenizer = "bert-base-uncased"', "const passport = require('passport')", "app.use(passport.initialize()); passport: 'local-strategy'",
+    "if (event.key === 'Escape') close()", 'apiKey: string;', 'password: req.body.password,', 'const token = await getToken(user)', 'key = os.environ["API"]', 'Auth::user()->name', 'author: "Thai Ha"', 'keyboard: "querty-layout"', '"input_tokens": 270132', 'keys.map((key) => lookup[key])'])
+    assert.strictEqual(cx.redact(s), s);
+});
+
+test('redaction stays fast on megabytes of base64 and of keywords', () => {
+  const t = Date.now();
+  cx.redact('aKeY9zTokenQ'.repeat(170000)); cx.redact('password '.repeat(200000)); cx.redact('key:'.repeat(200000));
+  assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+});
+
+test('full import leaves out what came from a secret file, whichever tool read it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camp-omit-'));
+  const call = (id, name, input, out) => [{ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } }, { type: 'user', toolUseResult: { stdout: out }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: out }] }] } }];
+  const hide = [['Read', { file_path: '/p/.env.local' }], ['Bash', { command: 'cat deploy/server.pem' }], ['Bash', { command: 'tail -5 tls.key' }], ['Read', { file_path: '/p/aws_credentials' }], ['Grep', { pattern: 'x', path: 'config/secrets.yml' }]];
+  const keep = [['Read', { file_path: '/p/src/keyboard.ts' }], ['Bash', { command: 'node -e "console.log(process.env.HOME)"' }], ['Task', { prompt: 'do not open .env' }]];
+  const src = put(dir, 'p/s.jsonl', jsonl(...hide.flatMap(([n, i], k) => call(`h${k}`, n, i, `HIDDEN-${k}`)), ...keep.flatMap(([n, i], k) => call(`k${k}`, n, i, `KEPT-${k}`)),
+    ...call('w', 'Write', { file_path: '.env', content: 'WRITTEN-BODY' }, 'ok'), { type: 'attachment', attachment: { type: 'file', filename: '/p/.env', content: 'ATTACHED-BODY' } }));
+  const { home, file } = cx.masked(src), out = fs.readFileSync(file, 'utf8');
+  fs.rmSync(home, { recursive: true });
+  assert.ok(!/HIDDEN|WRITTEN|ATTACHED/.test(out), out);
+  assert.strictEqual(out.split('[omitted: secret file]').length - 1, hide.length * 2 + 4);
+  for (const k of keep.keys()) assert.strictEqual(out.split(`KEPT-${k}`).length - 1, 2);
+});
+
 test('route: size rule, Windows and Codex → Claude always brief', () => {
   const at = (n, o) => cx.route('claude', n, { platform: 'darwin', ...o });
   assert.deepStrictEqual([at(cx.FULL_MAX_TOKENS), at(cx.FULL_MAX_TOKENS + 1), at(9e5, { full: true }), at(1, { brief: true }), at(1, { platform: 'win32' }), cx.route('codex', 1, { platform: 'darwin', full: true })], ['full', 'brief', 'full', 'brief', 'brief', 'brief']);

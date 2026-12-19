@@ -207,7 +207,7 @@ What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
 | three hook entries + `camp/camp-codex.cjs` | load PmCamp and `.claude/rules/` in opted-in projects; sub-agents get the rules, never the persona. Any other camp project gets one "off for this project" line |
 | `camp.config.toml` (the `camp` profile) | model, effort, workspace sandbox, approval on request, local dev servers reachable, internet blocked |
 | `project_doc_fallback_filenames` in `config.toml` | Codex reads `CLAUDE.md` where a folder has no `AGENTS.md` — in every project |
-| `rules/camp.rules` | `git add` runs freely; commits, pushes, tags, releases, publishes and deploys ask you — in every project |
+| `rules/camp.rules` | `git add`, commits, pushes, tags, releases, publishes and deploys ask you — in every project |
 | a short block in `AGENTS.md` | makes Codex tell you when camp's hook did not run |
 | the `camp-handoff` skill | the switch steps, on the Codex side |
 
@@ -219,7 +219,7 @@ What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
 | Claude → Codex, quota already gone | in a plain terminal, in the project: `node ~/.codex/camp/camp-codex.cjs resume --from claude`, then run the command it prints |
 | Codex → Claude | ask for the `camp-handoff` skill, or run the same command with `--from codex`; then run the command it prints |
 
-A conversation up to about 30k tokens moves over whole. A longer one, every switch on Windows, and every switch back to Claude use a short brief instead: the last exchanges, git state, and pointers to `docs/STATUS.md` and the Superpowers ledger. `--full` moves a long one whole anyway; a 1.2 MB session cost 270k uncached tokens on its first turn. Transcripts are only read, on your machine. Both the brief and the conversation Codex imports go through a copy in which text that looks like a secret (API keys, tokens, passwords, private keys) is masked. The masking catches common formats, not every secret, so don't paste secrets into a session you plan to hand over.
+A conversation up to about 30k tokens moves over whole. A longer one, every switch on Windows, and every switch back to Claude use a short brief instead: the last exchanges, git state, and pointers to `docs/STATUS.md` and the Superpowers ledger. `--full` moves a long one whole anyway; a 1.2 MB session cost 270k uncached tokens on its first turn. Transcripts are only read, on your machine. Both the brief and the conversation Codex imports go through a copy in which text that looks like a secret (API keys, tokens, passwords, private keys) is masked. The output of a command or tool that read a `.env*`, `*.pem`, `*.key`, `*credentials*` or `*secret*` file is left out. The masking catches common formats, not every secret, so don't paste secrets into a session you plan to hand over.
 
 Three habits keep the project straight:
 

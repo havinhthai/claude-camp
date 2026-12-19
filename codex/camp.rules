@@ -1,7 +1,7 @@
-# Command approvals for Codex. "allow" also means "outside the sandbox", so only `git add` gets it:
-# a commit runs project hooks and tool configs that the agent can edit, which would bypass the sandbox.
-prefix_rule(pattern=["git", "add"], decision="allow")
-prefix_rule(pattern=["git", ["commit", "push", "tag"]], decision="prompt")
+# Command approvals for Codex. Nothing here is "allow": that would also mean "outside the sandbox", and even
+# `git add` runs a hook (post-index-change) from core.hooksPath. With Husky that folder is in the workspace, so the
+# agent could plant a hook there and have an allowed `git add` run it unsandboxed. `git commit` runs hooks too.
+prefix_rule(pattern=["git", ["add", "commit", "push", "tag"]], decision="prompt")
 prefix_rule(pattern=["gh", "pr", "merge"], decision="prompt")
 prefix_rule(pattern=["gh", "release"], decision="prompt")
 prefix_rule(pattern=[["npm", "pnpm", "yarn", "bun"], ["publish", "deploy", "release"]], decision="prompt")
