@@ -9,7 +9,9 @@ Brief one project manager — it plans, delegates to sub-agents, verifies, and s
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-Plugin-d97757.svg)](https://code.claude.com)
-[![Version](https://img.shields.io/badge/version-1.4.0-3fb950.svg)](#)
+[![Version](https://img.shields.io/badge/version-1.5.0-3fb950.svg)](#)
+
+> **v1.5.0** — Continue a camp project in Codex CLI, and come back. When the Claude quota runs out, `/camp:handoff codex` (or one command in a plain terminal) carries the conversation over; PmCamp, the project rules and `CLAUDE.md` load in Codex through one user-level hook. Off by default, opted in per project, and no tracked file in the repo changes. Uncommitted work can no longer close a milestone as `PASS`. Claude sessions load exactly the same persona text as v1.4.0. See [Using camp with Codex](#using-camp-with-codex).
 
 > **v1.4.0** — Portability. `/basecamp`'s audits and stamped copies run through one Node script (`scripts/camp.js`), so they work the same in bash, PowerShell and cmd, and stamps ignore line endings, so Windows and macOS teammates see the same state. PmCamp talks to you in your language (projects set up earlier can pin the old Vietnamese with one `Working agreements` line, offered on refresh). Milestone close observes every kind of product, not only web UIs: real HTTP requests for APIs, the built binary for CLIs, a simulator for mobile, a trigger for jobs — one observation per criterion, and it never installs those tools itself. A general fix-up ladder for "the browser can't open localhost", loopback-only dev servers in new scaffolds, a Claude Code version check (≥2.1.257), and CI on Linux, macOS and Windows.
 
@@ -43,6 +45,7 @@ Two commands run the whole loop:
 - [How it works](#how-it-works)
 - [What `/basecamp` sets up](#what-basecamp-sets-up)
 - [The PmCamp persona](#the-pmcamp-persona)
+- [Using camp with Codex](#using-camp-with-codex)
 - [Optional tools](#optional-tools)
 - [Roadmap](#roadmap)
 - [Repository structure](#repository-structure)
@@ -101,8 +104,9 @@ Update later with:
 | --- | --- |
 | `/basecamp` | Bootstrap a project. Audits and installs the global toolkit, scaffolds to the chosen stack, and writes `CLAUDE.md` + the PmCamp persona. Runs in **greenfield** mode (new) or **adopt** mode (existing codebase). |
 | `/basecamp adopt` | Force adopt mode for an existing codebase — detect the stack, build the code graph, scaffold only what's missing, never overwrite. |
-| `/basecamp refresh` | Sync project-local copies (`PmCamp.md`, `PmCamp.persona.md`, `rules/`, `camp/workflows/`, the opt-in `agents/general-purpose.md`) with the installed plugin version, migrating pre-1.2.7 projects to the hook-injected persona; user-modified files are never overwritten without confirmation. Then four opt-in steps, each shown as a diff first: spawn-cost settings, memory consolidation, a `CLAUDE.md` cleanup of superseded camp lines, and project hygiene (`.claude/** text eol=lf` in `.gitattributes`, `.playwright-mcp/` in `.gitignore`). |
+| `/basecamp refresh` | Sync project-local copies (`PmCamp.md`, `PmCamp.persona.md`, `rules/`, `camp/workflows/`, the opt-in `agents/general-purpose.md`) with the installed plugin version, migrating pre-1.2.7 projects to the hook-injected persona; user-modified files are never overwritten without confirmation. Then five opt-in steps, each shown as a diff first: spawn-cost settings, memory consolidation, a `CLAUDE.md` cleanup of superseded camp lines, project hygiene (`.claude/** text eol=lf` in `.gitattributes`, `.playwright-mcp/` in `.gitignore`), and Codex support. |
 | `/kickcamp <doc>` | Hand a requirements doc to PmCamp: triage → readiness check → milestones (you confirm) → build via sub-agents → **verify** (tests + git + acceptance, plus a real-path observation of each behaviour change) → milestone verdict → report. |
+| `/camp:handoff codex` · `/camp:handoff resume` | Switch to Codex, or pick up what Codex left (projects opted into Codex only). In Codex the same steps are the `camp-handoff` skill. |
 
 ## How it works
 
@@ -185,6 +189,61 @@ Verification goes beyond tests: PmCamp builds and runs the product and observes 
 
 PmCamp labels claims about status, causes and outside systems: ✅ confirmed (with the evidence), 🔎 deduced, ❓ hypothesis — a guess is never presented as fact. If you change a requirement mid-milestone, it first lays out the impact on this and later milestones, ADRs, `ARCHITECTURE.md` and tests, with 2–3 options, and updates the doc and `STATUS.md` after you decide.
 
+## Using camp with Codex
+
+For when the Claude quota runs out mid-project: continue in [Codex CLI](https://github.com/openai/codex), then come back. Needs Codex CLI ≥0.179.0, installed and logged in by you.
+
+**Read this first.** Codex sends what it reads in the project, and any conversation you hand over, to OpenAI under your own account. Camp never opts a project in by itself, so decide per project, especially for a client's code.
+
+### Turn it on
+
+1. Run `/basecamp refresh` in the project and answer **Yes** to the Codex question. You see a diff of your user-level Codex files, and every file is backed up before it is written. No tracked file in the repo changes; `.camp/` goes into this clone's `.git/info/exclude`.
+2. Open plain `codex` in the project once and approve the three "camp" hooks when it asks.
+3. From then on, start Codex with the camp profile: `codex -p camp`.
+
+What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
+
+| Added | What it does |
+| --- | --- |
+| three hook entries + `camp/camp-codex.cjs` | load PmCamp and `.claude/rules/` in opted-in projects; sub-agents get the rules, never the persona. Any other camp project gets one "off for this project" line |
+| `camp.config.toml` (the `camp` profile) | model, effort, workspace sandbox, approval on request, local dev servers reachable, internet blocked |
+| `project_doc_fallback_filenames` in `config.toml` | Codex reads `CLAUDE.md` where a folder has no `AGENTS.md` — in every project |
+| `rules/camp.rules` | `git add` runs freely; commits, pushes, tags, releases, publishes and deploys ask you — in every project |
+| a short block in `AGENTS.md` | makes Codex tell you when camp's hook did not run |
+| the `camp-handoff` skill | the switch steps, on the Codex side |
+
+### Switch
+
+| Situation | Do this |
+| --- | --- |
+| Claude → Codex, planned | `/camp:handoff codex`, then run the command it prints |
+| Claude → Codex, quota already gone | in a plain terminal, in the project: `node ~/.codex/camp/camp-codex.cjs resume --from claude`, then run the command it prints |
+| Codex → Claude | ask for the `camp-handoff` skill, or run the same command with `--from codex`; then run the command it prints |
+
+A conversation up to about 30k tokens moves over whole. A longer one, every switch on Windows, and every switch back to Claude use a short brief instead: the last exchanges, git state, and pointers to `docs/STATUS.md` and the Superpowers ledger. `--full` moves a long one whole anyway; a 1.2 MB session cost 270k uncached tokens on its first turn. Transcripts are only read, on your machine. Both the brief and the conversation Codex imports go through a copy in which text that looks like a secret (API keys, tokens, passwords, private keys) is masked. The masking catches common formats, not every secret, so don't paste secrets into a session you plan to hand over.
+
+Three habits keep the project straight:
+
+- **One tool at a time.** Commit or finish the task before you switch. When you start a session, camp tells you if the other tool was active since.
+- **Start milestones in Claude Code.** `/kickcamp` and the readiness check run there; Codex continues what has passed.
+- **A verdict from Codex is provisional.** Run the milestone close again in Claude Code before you call it done.
+
+Don't use Codex's own `/import` for this: it selects the last 30 days of **every** project, plus settings, plugins and MCP servers. Camp imports one conversation.
+
+### Check, update, remove
+
+`/basecamp refresh` updates the Codex files along with the project's copies. To run the commands yourself, use `scripts/camp.js` from the installed plugin or from a clone of this repository:
+
+```text
+node <claude-camp>/scripts/camp.js codex status              # versions, local edits, hook approvals, last run
+node <claude-camp>/scripts/camp.js codex remove --project    # this project only (a diff; add --yes to apply)
+node <claude-camp>/scripts/camp.js codex remove              # everything camp added, and nothing else
+```
+
+### Shared memory
+
+With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool can search what the other recorded. Its search covers every project on the machine unless a query names one; camp tells Codex to name one, but that is an instruction, not a barrier.
+
 ## Optional tools
 
 Personal usage/cost observability (not part of this plugin):
@@ -206,12 +265,18 @@ claude-camp/
 ├── skills/
 │   ├── basecamp/
 │   │   └── SKILL.md         # /basecamp
-│   └── kickcamp/
-│       └── SKILL.md         # /kickcamp
+│   ├── kickcamp/
+│   │   └── SKILL.md         # /kickcamp
+│   └── handoff/
+│       └── SKILL.md         # /camp:handoff; installed for Codex as camp-handoff
+├── codex/
+│   ├── camp-codex.cjs       # what Codex runs: hook, resume (copied to ~/.codex/camp/)
+│   ├── camp-codex.test.js
+│   └── camp.rules           # command approvals for Codex
 ├── .github/workflows/
 │   └── test.yml             # hook + script tests on ubuntu / macos / windows × Node 20 / 24
 ├── hooks/
-│   ├── hooks.json           # SessionStart → inject the persona (main session only)
+│   ├── hooks.json           # SessionStart → inject the persona (main session only); Stop → switch marker, Codex projects only
 │   ├── pmcamp-persona.js
 │   └── pmcamp-persona.test.js
 ├── rules/                   # bundled convention rules (copied into .claude/rules/)
@@ -227,6 +292,8 @@ claude-camp/
 ├── scripts/
 │   ├── camp.js              # /basecamp: copy audit, stamped copies, memory size, version check
 │   ├── camp.test.js
+│   ├── codex-setup.js       # camp.js codex install | status | remove
+│   ├── codex-setup.test.js
 │   ├── claude-md-cleanup.js # /basecamp refresh: superseded camp lines in CLAUDE.md
 │   └── claude-md-cleanup.test.js
 ├── PmCamp.persona.md        # PM persona (canonical)

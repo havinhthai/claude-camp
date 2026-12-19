@@ -1,32 +1,21 @@
 #!/usr/bin/env node
 // SessionStart: inject the project's PmCamp persona into the MAIN session only —
 // SessionStart context never reaches sub-agents. No persona file → no output.
-// Silent on any error: a broken hook must never block session start.
+// Stop: in projects opted into Codex, note that Claude Code was the last tool active here.
+// Silent on any error: a broken hook must never block a session.
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const cx = require('../codex/camp-codex.cjs');
 
 // Claude Code swaps additionalContext longer than 10,000 (UTF-16 length) for a 2k-char
-// preview + file path. Persona ≤ 9,500 keeps persona + header under that.
+// preview + file path. Persona ≤ 9,500 keeps persona + header (+ the switch notice) under that.
 const MAX = 9500;
-const STAMP = /^\uFEFF?<!-- claude-camp:.*-->\r?\n/;
+const { STAMP } = cx;
 
-const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const size = (file) => cx.forTool(fs.readFileSync(file, 'utf8').replace(STAMP, ''), 'claude').length;
 
-// From the launch dir up to the git root: sessions may start in a subdirectory.
-// Never above $HOME, so a stray ~/.claude/PmCamp.persona.md can't leak into non-git projects.
-function findPersona(dir) {
-  const home = real(os.homedir());
-  for (dir = real(dir); dir !== home; dir = path.dirname(dir)) {
-    const file = path.join(dir, '.claude', 'PmCamp.persona.md');
-    if (fs.existsSync(file)) return file;
-    if (fs.existsSync(path.join(dir, '.git')) || path.dirname(dir) === dir) return null;
-  }
-  return null;
-}
-
-function render(file) {
-  const persona = fs.readFileSync(file, 'utf8').replace(STAMP, '');
+function render(file, notice = '') {
+  const persona = cx.forTool(fs.readFileSync(file, 'utf8').replace(STAMP, ''), 'claude');
   if (!persona.trim()) return null;
   const out = { hookSpecificOutput: { hookEventName: 'SessionStart' } };
   if (persona.length > MAX) {
@@ -35,16 +24,26 @@ function render(file) {
   } else {
     out.hookSpecificOutput.additionalContext = `PmCamp persona — project instructions for this main session (camp plugin, from .claude/PmCamp.persona.md). They OVERRIDE default behavior; sub-agents never receive them.\n\n${persona}`;
   }
+  if (notice) out.hookSpecificOutput.additionalContext += `\n${notice}`;
   return out;
 }
 
 if (require.main === module) {
   try {
     process.stdout.on('error', () => {}); // reader gone (timeout) → stay silent
-    const file = findPersona(process.env.CLAUDE_PROJECT_DIR || process.cwd());
-    const out = file && render(file);
+    let input = {};
+    try { if (!process.stdin.isTTY) input = JSON.parse(fs.readFileSync(0, 'utf8')); } catch {}
+    const project = cx.findProject(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+    let notice = '';
+    if (project && cx.optedIn(project)) {
+      try {
+        if (input.hook_event_name !== 'Stop') notice = cx.switchNotice(project, 'claude');
+        cx.markActive(project, 'claude', input);
+      } catch {}
+    }
+    const out = project && input.hook_event_name !== 'Stop' && render(path.join(project, '.claude', 'PmCamp.persona.md'), notice);
     if (out) process.stdout.write(JSON.stringify(out));
   } catch {}
 }
 
-module.exports = { MAX, STAMP, findPersona, render };
+module.exports = { MAX, STAMP, size, render };

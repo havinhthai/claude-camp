@@ -5,12 +5,14 @@
 //   node camp.js copy <plugin file>... [--backup]   stamped copies (e.g. rules/core.md, workflows/readiness.md)
 //   node camp.js memsize                       auto-memory MEMORY.md path + size
 //   node camp.js version                       running Claude Code version vs camp's minimum
+//   node camp.js codex install | status | remove | decline   Codex support (nothing in the repo changes)
+//   node camp.js resume --from claude|codex    continue the other tool's last session
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
-const { MAX, STAMP } = require('../hooks/pmcamp-persona');
+const { MAX, STAMP, size } = require('../hooks/pmcamp-persona');
 
 const ROOT = path.resolve(__dirname, '..');
 const MIN = '2.1.257'; // `fable` alias (Flagship tier) + CLAUDE_CODE_SUBAGENT_MODEL_FORCE
@@ -147,7 +149,7 @@ function audit(project = process.cwd(), root = ROOT, versions = claudeVersions()
   }
   const pf = path.join(project, '.claude', 'PmCamp.persona.md');
   if (fs.existsSync(pf)) {
-    const n = read(pf).replace(STAMP, '').length;
+    const n = size(pf);
     out.push(n > MAX ? `⚠️ Persona ${n} chars > ${MAX}: the hook won't inject it (the PM Reads it instead) — trim it.` : `✅ Persona ${n} / ${MAX} chars`);
   }
   out.push(versionLine(versions));
@@ -163,13 +165,16 @@ if (require.main === module) {
     if (cmd === 'audit') console.log(audit());
     else if (cmd === 'memsize') console.log(memsize());
     else if (cmd === 'version') console.log(versionLine());
-    else if (cmd === 'copy' && files.length) {
+    else if (cmd === 'codex' || cmd === 'resume') {
+      const run = cmd === 'codex' ? require('./codex-setup').main : require('../codex/camp-codex.cjs').resume;
+      run(args).then(console.log, (e) => { console.error(`camp: ${e.message}`); process.exitCode = 1; });
+    } else if (cmd === 'copy' && files.length) {
       for (const f of files) {
         try { console.log(`Copied ${copy(process.cwd(), f, { backup: args.includes('--backup') })}`); }
         catch (e) { console.error(`camp: ${e.message}`); process.exitCode = 1; }
       }
     } else {
-      console.error('usage: node camp.js audit | copy <plugin file>... [--backup] | memsize | version');
+      console.error('usage: node camp.js audit | copy <plugin file>... [--backup] | memsize | version | codex install|status|remove|decline | resume --from claude|codex');
       process.exitCode = 2;
     }
   } catch (e) { console.error(`camp: ${e.message}`); process.exitCode = 1; }

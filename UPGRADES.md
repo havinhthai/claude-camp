@@ -471,3 +471,47 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 - Windows is covered by CI only: no native Windows run of the hook, `camp.js` or a `/basecamp` session yet. PowerShell quoting of the printed commands is untested.
 - The `language` setting (Claude Code's own) wasn't probed; camp pins languages through Working agreements only.
 - Deferred: `extraKnownMarketplaces` / `enabledPlugins` for teammates without the plugin, path-scoped stack rules (needs ≥2.1.288), a per-surface tool audit in Phase 1.
+
+## 29. Continue a camp project in Codex CLI ✅ v1.5.0
+
+**Problem:** when the Claude quota runs out mid-milestone, the work stops. Codex CLI can take over, but it reads `AGENTS.md`, not `CLAUDE.md`. It has no PmCamp, no `.claude/rules/`, and no idea what was said in Claude Code. Its own `/import` preselects the last 30 days of every project on the machine (the recon saw client repos among them), plus settings, plugins and MCP servers, as one all-or-nothing item.
+
+**Decisions** (recon 2026-12-18, reviewed by the user):
+- **Zero footprint.** Opt-in per project, recorded at user level (`~/.codex/camp/projects.json`). No tracked file changes; `.camp/` (switch marker, checkpoint, brief) goes into the clone's `.git/info/exclude`. Splitting `CLAUDE.md` into `AGENTS.md` is in the backlog.
+- **One user-level hook** (`~/.codex/hooks.json`) running a copy of `codex/camp-codex.cjs` from `~/.codex/camp/`. In opted-in projects it gives the main session the persona (shared text plus the `codex` block) and the rules, and gives sub-agents (`SubagentStart`) the rules only. Other camp projects get one "off for this project" line; every other folder gets nothing. Hooks off → a short block in `~/.codex/AGENTS.md` makes Codex say so (marker `[camp:codex v1.5.0]`).
+- **A `camp` profile** (`~/.codex/camp.config.toml`, used with `codex -p camp`): gpt-6.3-astra high, workspace-write, approval on request, loopback allowed, internet blocked; sub-agents on gpt-6.2-sol medium. `project_doc_fallback_filenames = ["CLAUDE.md"]` stays top-level, because a profile can't set it.
+- **Command rules** (`~/.codex/rules/camp.rules`): `allow` also means "outside the sandbox", so only `git add` gets it. Commits, pushes, tags, releases, publishes, deploys and infrastructure changes ask every time.
+- **Transfer by size:** at most about 30k tokens, the Claude conversation is imported whole (app-server `externalAgentConfig/import`, one session). A longer one, every Windows switch and every Codex → Claude switch get a brief: the checkpoint, git log and status, pointers to `docs/STATUS.md` and the Superpowers ledger, and the last exchanges, redacted and labelled untrusted. Both paths redact secrets; the import goes through a redacted copy in a temporary HOME, because Codex only imports sessions it detects under `~/.claude/projects`, and Claude's store stays read-only.
+- **Gates:** uncommitted work is never `PASS`, in either tool. Milestones start in Claude Code; a Codex verdict is `provisional` until the close runs again in Claude Code.
+- **`camp.js codex install | status | remove | decline`:** a diff first, `--yes` to write, a timestamped backup of every file, and Codex itself validates the result (`codex debug prompt-input`, plain and `-p camp`); a rejection puts every file back. User values in the profile are kept, files with local edits are never overwritten without `--force`, and `remove` deletes only camp's entries. `status` reads hook approval from Codex's app-server (`hooks/list`) and spots approvals made only under `-p camp`.
+- **The Claude side costs nothing extra:** the persona keeps the same text for Claude (the `codex` block is stripped). The Stop hook and the switch notice act only in opted-in projects.
+
+**Step 0 checks** (Codex CLI 0.179.0, Claude Code 2.1.289, synthetic projects in `~/camp-probes/` only):
+
+| Check | Result |
+| --- | --- |
+| Hook budget | Codex counts UTF-8 bytes ÷ 4 per hook entry, default 2,500 tokens; `additionalContextLimit: 6000` per entry is enough for the persona and rules, with a Read fallback above 22,000 bytes |
+| Profile | model, effort, approval and sandbox honoured; loopback works, internet exits 56; hooks can't see the profile, so camp can't warn when it's missing |
+| `fork_turns` | no config default; the persona line asks for `"none"`, and the live run used it |
+| Import after `/import` | turn 1 13,237 uncached tokens, later turns >99% cached; a 1.16 MB session cost 270,132 uncached tokens on turn 1 with no compaction, and 3/3 planted facts survived |
+| Size estimate | 3.2 bytes per token measured on the 1.2 MB session and 3.7 on a small one; camp divides by 3.2, so the 30k threshold errs towards the brief |
+| claude-mem 17.14.1 | shared memory works both ways (each tool recalled a fact the other stored); a quota or auth hold discards buffered observations; an unscoped search returns other projects |
+| crg | one graph per repo without a pinned `cwd` |
+
+**Live end-to-end run** (synthetic project, real `~/.codex`, backed up first):
+- `install` diff → `--yes` → the first validation command was wrong (`features list` refuses `-p`): Codex rejected it, every file was put back byte for byte, and the command was fixed.
+- Hook approval through Codex's own `/hooks` screen; `status` turned three ⚠️ into ✅; an update after a script change kept the approvals.
+- `codex exec -p camp`: the marker line, `CLAUDE.md` facts, the persona and "milestones start in Claude Code" all present; gpt-6.3-astra high; the sub-agent ran on gpt-6.2-sol medium with `fork_turns: "none"`, had the core rules and no persona. 16.0k input tokens for the main turn (9.5k cached).
+- Hooks disabled → Codex opened with "Camp's hook did not run…".
+- Claude → Codex: the conversation was imported whole (about 86 tokens), and Codex recalled both decisions. Codex → Claude: a 254-token brief; Claude summarised the state, including a decision made in Codex. A fake key planted in a Claude session did not appear in the imported Codex thread (2 `[REDACTED]`).
+- `remove`: `hooks.json` was byte-identical to the backup; `config.toml` differed only by Codex's own trust and approval records, removed afterwards. `git status` stayed clean throughout.
+- `/camp:basecamp refresh` (Sonnet) relayed `codex status` and listed Codex as an opt-in it would leave off, citing that Codex sends the project's content to OpenAI.
+
+**Not shipped:** the `core.md` trim (the 0b check showed the Model routing line still matters); an `AGENTS.md` split; Superpowers for Codex (waits for the user's decision).
+
+**Known gaps:**
+- Windows: CI only. The full import is turned off there (openai/codex-plugin-cc#618), so Windows always gets the brief.
+- Redaction is pattern-based. A secret in an unusual format reaches Codex if the conversation is imported whole.
+- claude-mem search from Codex covers every project unless the query names one. Camp's persona asks for `project`, which is an instruction, not a barrier.
+- Hook approvals are keyed by position. If a tool registered before camp is removed, Codex asks again.
+- Camp's command rules and the `CLAUDE.md` fallback apply to every Codex session, not only opted-in projects.

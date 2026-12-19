@@ -16,4 +16,4 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       # Explicit paths: `node --test <dir>` fails on Node 22+, a quoted glob on Node ≤20.
-      - run: node --test hooks/pmcamp-persona.test.js scripts/camp.test.js scripts/claude-md-cleanup.test.js
+      - run: node --test hooks/pmcamp-persona.test.js scripts/camp.test.js scripts/claude-md-cleanup.test.js scripts/codex-setup.test.js codex/camp-codex.test.js
