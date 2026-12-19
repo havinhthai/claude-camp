@@ -507,6 +507,8 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 - `remove`: `hooks.json` was byte-identical to the backup; `config.toml` differed only by Codex's own trust and approval records, removed afterwards. `git status` stayed clean throughout.
 - `/camp:basecamp refresh` (Sonnet) relayed `codex status` and listed Codex as an opt-in it would leave off, citing that Codex sends the project's content to OpenAI.
 
+**caveman** (separate commit): no longer part of the toolkit. `/basecamp` stops installing it and drops its `CLAUDE.md` line; the audit still warns when it is always on and prints the uninstall commands for the user. Existing installs are left alone.
+
 **Not shipped:** the `core.md` trim (the 0b check showed the Model routing line still matters); an `AGENTS.md` split; Superpowers for Codex (waits for the user's decision).
 
 **Known gaps:**
