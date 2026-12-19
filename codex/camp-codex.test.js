@@ -168,6 +168,7 @@ for (const [shape, text, secret] of [
   ['PRIVATE_KEY in hex', `PRIVATE_KEY=0x${HEX}`, HEX],
   ['64-hex key, bare', `wallet 0x${HEX} here`, HEX],
   ['Telegram token, bare', `bot ${TELEGRAM} works`, 'AAH'],
+  ['Telegram token of an old bot, bare', `bot 54321:AAH${'x'.repeat(32)} works`, 'AAH'],
   ['short env value', 'DB_PASS=abc1', 'abc1'],
   ['YAML', 'db_password: hunter2hunter', 'hunter2'],
   ['JSON inside a string', '{\\"authToken\\":\\"hunter2hunter\\"}', 'hunter2'],
@@ -194,7 +195,8 @@ test('redaction stays fast on megabytes of base64 and of keywords', () => {
 test('full import leaves out what came from a secret file, whichever tool read it', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camp-omit-'));
   const call = (id, name, input, out) => [{ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } }, { type: 'user', toolUseResult: { stdout: out }, message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: out }] }] } }];
-  const hide = [['Read', { file_path: '/p/.env.local' }], ['Bash', { command: 'cat deploy/server.pem' }], ['Bash', { command: 'tail -5 tls.key' }], ['Read', { file_path: '/p/aws_credentials' }], ['Grep', { pattern: 'x', path: 'config/secrets.yml' }]];
+  const hide = [['Read', { file_path: '/p/.env.local' }], ['Bash', { command: 'cat deploy/server.pem' }], ['Bash', { command: 'tail -5 tls.key' }], ['Read', { file_path: '/p/aws_credentials' }], ['Grep', { pattern: 'x', path: 'config/secrets.yml' }],
+    ...['~/.netrc', '~/.pgpass', '.npmrc', '~/.git-credentials', '~/.kube/config', '~/.docker/config.json'].map((f) => ['Bash', { command: `cat ${f}` }])];
   const keep = [['Read', { file_path: '/p/src/keyboard.ts' }], ['Bash', { command: 'node -e "console.log(process.env.HOME)"' }], ['Task', { prompt: 'do not open .env' }]];
   const src = put(dir, 'p/s.jsonl', jsonl(...hide.flatMap(([n, i], k) => call(`h${k}`, n, i, `HIDDEN-${k}`)), ...keep.flatMap(([n, i], k) => call(`k${k}`, n, i, `KEPT-${k}`)),
     ...call('w', 'Write', { file_path: '.env', content: 'WRITTEN-BODY' }, 'ok'), { type: 'attachment', attachment: { type: 'file', filename: '/p/.env', content: 'ATTACHED-BODY' } }));
@@ -275,11 +277,61 @@ test('a stale marker loses to a newer session in the project folder', () => {
   const w = world();
   w.env.CLAUDE_CONFIG_DIR = path.join(w.home, '.claude');
   const dir = path.join(w.env.CLAUDE_CONFIG_DIR, 'projects', w.project.replace(/[^a-zA-Z0-9]/g, '-'));
-  const old = put(dir, 'old.jsonl', '{}\n'), sub = put(w.home, 'elsewhere/sub.jsonl', '{}\n');
+  const row = (cwd) => jsonl({ type: 'user', cwd }), all = path.dirname(dir);
+  const old = put(dir, 'old.jsonl', '{}\n'), sub = put(all, 'p-sub/sub.jsonl', row(path.join(w.project, 'sub')));
   const at = (f, s) => fs.utimesSync(f, s, s);
   put(w.project, '.camp/active.json', JSON.stringify({ claude: { transcript: sub } }));
   at(old, 1000); at(sub, 2000);
   assert.strictEqual(cx.latestSession('claude', w.project, w.env), sub);
+  // the model can write the marker: another project's conversation, or a file outside the store, never counts
+  for (const planted of [put(all, 'client/s.jsonl', row(`${w.project}-client`)), put(w.home, 'elsewhere/s.jsonl', row(w.project))]) {
+    put(w.project, '.camp/active.json', JSON.stringify({ claude: { transcript: planted } })); at(planted, 2000);
+    assert.strictEqual(cx.latestSession('claude', w.project, w.env), old);
+  }
   const fresh = put(dir, 'new.jsonl', '{}\n'); at(fresh, 3000);
   assert.strictEqual(cx.latestSession('claude', w.project, w.env), fresh);
+});
+
+test('coming from Claude, the hook leaves the brief in .camp/ for a model that can\'t read the store', () => {
+  const w = world();
+  put(w.home, `.claude/projects/${w.project.replace(/[^a-zA-Z0-9]/g, '-')}/s.jsonl`, jsonl(...CLAUDE_ROWS));
+  w.env.CLAUDE_CONFIG_DIR = path.join(w.home, '.claude');
+  const file = path.join(w.project, '.camp/resume.md'), start = { hook_event_name: 'SessionStart', source: 'startup' };
+  codexHook(w, start);
+  assert.ok(!fs.existsSync(file), 'Claude never worked here: nothing to hand over');
+  put(w.project, '.camp/active.json', JSON.stringify({ claude: { at: new Date().toISOString() } }));
+  codexHook(w, start);
+  assert.ok(fs.readFileSync(file, 'utf8').includes('Build the export'));
+});
+
+test('the hook runs unsandboxed, so links the model planted lead nowhere', { skip: process.platform === 'win32' }, () => {
+  const w = world(), secret = put(w.home, 'client/notes.md', 'TOPSECRET'), start = { hook_event_name: 'SessionStart', source: 'startup' };
+  const link = (rel, to = secret) => { const f = path.join(w.project, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.rmSync(f, { recursive: true, force: true }); fs.symlinkSync(to, f); };
+  put(w.project, '.camp/active.json', JSON.stringify({ claude: { at: new Date().toISOString() } }));
+  link('.claude/rules/x.md'); link('.camp/checkpoint.md'); link('.camp/resume.md');
+  const out = codexHook(w, start);
+  assert.ok(out.includes('Read `.claude/rules/x.md`') && !out.includes('TOPSECRET'));
+  assert.ok(!fs.readFileSync(path.join(w.project, '.camp/resume.md'), 'utf8').includes('TOPSECRET'));
+  assert.strictEqual(fs.readFileSync(secret, 'utf8'), 'TOPSECRET', 'not written through');
+  link('.claude/PmCamp.persona.md');
+  assert.ok(!codexHook(w, start).includes('TOPSECRET'));
+  link('.camp', path.dirname(secret));
+  codexHook(w, start);
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(secret)), ['notes.md']);
+});
+
+test('probe lists what it can read and dial; resume inside the sandbox explains itself', { skip: process.platform === 'win32' || process.getuid() === 0 }, async () => {
+  const w = world(), open = put(w.home, 'open/f', '1'), db = put(w.home, 'open/a_1.sqlite-wal', '1'), shut = path.dirname(put(w.home, '.claude/projects/f', '1'));
+  fs.chmodSync(shut, 0);
+  try {
+    const id = (d) => `permissions.camp.filesystem|${JSON.stringify(d)}`;
+    const dir = path.dirname(put(w.home, '.codex/camp/state.json', JSON.stringify({ config: { [id(open)]: '"deny"', [id(shut)]: '"deny"', [id(path.join(w.home, 'none'))]: '"deny"', [id(path.join(w.home, 'open', '*.sqlite*'))]: '"deny"', [id('/ok')]: '"read"' } })));
+    const server = require('net').createServer().listen(0, '127.0.0.1'); await new Promise((r) => server.on('listening', r));
+    const { port } = server.address();
+    assert.deepStrictEqual(await cx.probe([port], dir), { refused: 1, readable: [open, db], ports: [port] });
+    server.close(); await new Promise((r) => server.on('close', r));
+    assert.deepStrictEqual((await cx.probe([port], dir)).ports, []);
+    w.env.CLAUDE_CONFIG_DIR = path.join(w.home, '.claude');
+    await assert.rejects(cx.resume(['--from', 'claude', '--print'], { cwd: w.project, env: w.env }), /inside Codex's sandbox, on purpose/);
+  } finally { fs.chmodSync(shut, 0o755); }
 });

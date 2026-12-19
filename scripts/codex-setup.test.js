@@ -10,6 +10,9 @@ const cx = require('../codex/camp-codex.cjs');
 
 const put = (root, rel, body) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); return f; };
 const ok = () => null;
+const read = (f) => fs.readFileSync(f, 'utf8');
+const sealed = () => ({ refused: 9, readable: [], ports: [] });
+const deny = (d) => `${JSON.stringify(d)} = "deny"\n`;
 const USER = {
   'config.toml': 'model = "mine" # keep\n\n[mcp_servers.x]\ncommand = "uvx"\nargs = ["a", "b"]\nnote = """one\n\n\n\ntwo"""\n',
   'hooks.json': `${JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup', hooks: [{ type: 'command', command: 'theirs' }] }] } }, null, 2)}\n`,
@@ -26,6 +29,7 @@ function world(files = USER) {
   return { home, project, env, snap, p: setup.places(env) };
 }
 const install = (w, opts) => { const t = setup.installPlan(w.project, w.env, opts); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
+const list = (w, op, ...dirs) => { if (op === 'add') dirs.forEach((d) => fs.mkdirSync(d, { recursive: true })); const t = setup.confidentialPlan(op, dirs, w.env); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
 const remove = (w, opts) => { const t = setup.removePlan(w.project, w.env, opts); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
 
 test('install, then remove, gives back the exact files that were there', () => {
@@ -41,22 +45,25 @@ test('install, then remove, gives back the exact files that were there', () => {
 test('golden: what install writes next to the user\'s own entries', () => {
   const w = world();
   install(w);
-  assert.strictEqual(fs.readFileSync(w.p.config, 'utf8'), `project_doc_fallback_filenames = ["CLAUDE.md"]\n${USER['config.toml']}`);
+  const config = read(w.p.config);
+  assert.ok(config.startsWith(`project_doc_fallback_filenames = ["CLAUDE.md"]\nmodel = "mine" # keep\ndefault_permissions = "camp"\n${USER['config.toml'].slice(22)}\n[permissions.camp.filesystem]\n":root" = "read"\n":workspace_roots" = { "." = "write" }\n`), config);
+  for (const d of ['.claude', '.claude-mem', '.codex/sessions', '.codex/*.sqlite*', '.zsh_history']) assert.ok(config.includes(deny(path.join(w.home, d))), d);
+  for (const d of ['.codex', '.codex/camp', '.codex/skills', '.agents']) assert.ok(!config.includes(deny(path.join(w.home, d))), d);
   assert.strictEqual(fs.readFileSync(w.p.profile, 'utf8'), `model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 approval_policy = "on-request"
-sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-network_access = true
-
-[features.network_proxy]
-enabled = true
-allow_local_binding = true
 
 [agents]
 default_subagent_model = "gpt-6.2-sol"
 default_subagent_reasoning_effort = "medium"
+
+[permissions.camp.network]
+enabled = true
+allow_local_binding = true
+
+[features.network_proxy]
+enabled = true
+allow_local_binding = true
 `);
   const { hooks } = JSON.parse(fs.readFileSync(w.p.hooks, 'utf8'));
   assert.deepStrictEqual([hooks.SessionStart.length, hooks.SessionStart[0].hooks[0].command, Object.keys(hooks)], [2, 'theirs', ['SessionStart', 'SubagentStart', 'Stop']]);
@@ -106,13 +113,17 @@ test('claude-mem search is turned off in the profile only, and status says when 
   const w = world({ 'config.toml': mem }), table = 'plugins."claude-mem@claude-mem-local".mcp_servers.mcp-search';
   install(w);
   assert.strictEqual(setup.locate(fs.readFileSync(w.p.profile, 'utf8'), table, 'enabled').value, 'false');
-  assert.ok(fs.readFileSync(w.p.config, 'utf8').endsWith(mem));
-  const status = () => setup.status(w.project, w.env, { list: async () => [] });
+  assert.ok(!read(w.p.config).includes('mcp-search'));
+  const status = () => setup.status(w.project, w.env, { list: async () => [], sandbox: sealed });
   assert.match(await status(), /✅ claude-mem search \(all projects\) is off/);
   fs.writeFileSync(w.p.profile, setup.tomlDelete(fs.readFileSync(w.p.profile, 'utf8'), table, 'enabled')); // claude-mem added after camp looks the same
   assert.match(await status(), /⚠️ claude-mem search can read every project/);
-  install(w); remove(w);
+  list(w, 'add', path.join(w.home, 'client')); // now plain codex loses it too
+  assert.strictEqual(setup.locate(read(w.p.config), table, 'enabled').value, 'false');
+  assert.match(await status(), /✅ claude-mem search \(all projects\) is off in every Codex session/);
+  remove(w);
   assert.ok(!fs.existsSync(w.p.profile));
+  assert.strictEqual(read(w.p.config), mem);
 });
 
 test('a script edited after install is flagged, never overwritten or deleted without --force', async () => {
@@ -120,7 +131,7 @@ test('a script edited after install is flagged, never overwritten or deleted wit
   install(w);
   fs.appendFileSync(w.p.script, '// my change\n');
   assert.ok(install(w).notes.some((n) => /local edits — kept/.test(n)));
-  assert.match(await setup.status(w.project, w.env, { list: async () => [] }), /camp-codex\.cjs: CHANGED since camp wrote it/);
+  assert.match(await setup.status(w.project, w.env, { list: async () => [], sandbox: sealed }), /camp-codex\.cjs: CHANGED since camp wrote it/);
   remove(w);
   assert.ok(fs.existsSync(w.p.script));
   install(w, { force: true });
@@ -144,14 +155,14 @@ test('broken hooks.json: refuses before writing anything', () => {
 test('existing fallback list is the user\'s: a note, no edit', () => {
   const w = world({ 'config.toml': 'project_doc_fallback_filenames = ["TEAM.md"]\n' });
   assert.ok(install(w).notes.some((n) => /already sets project_doc_fallback_filenames/.test(n)));
-  assert.strictEqual(fs.readFileSync(w.p.config, 'utf8'), 'project_doc_fallback_filenames = ["TEAM.md"]\n');
+  assert.match(read(w.p.config), /^project_doc_fallback_filenames = \["TEAM\.md"\]\ndefault_permissions/);
 });
 
 test('status reads the approval from Codex, and spots a profile-only approval', async () => {
   const w = world();
   install(w);
   const hook = (event, trustStatus) => ({ key: `${w.p.hooks}:${event}:0:0`, eventName: event, source: 'user', command: `node "${w.p.script}" hook`, currentHash: 'sha256:9', trustStatus });
-  const ask = (s) => setup.status(w.project, w.env, { list: async () => ['sessionStart', 'subagentStart', 'stop'].map((e) => hook(e, s)) });
+  const ask = (s) => setup.status(w.project, w.env, { list: async () => ['sessionStart', 'subagentStart', 'stop'].map((e) => hook(e, s)), sandbox: sealed });
   assert.match(await ask('trusted'), /✅ SessionStart hook: approved\n/);
   assert.match(await ask('untrusted'), /⚠️ SessionStart hook: NOT APPROVED/);
   fs.appendFileSync(w.p.profile, `\n[hooks.state.${JSON.stringify(hook('stop').key)}]\ntrusted_hash = "sha256:9"\n`);
@@ -164,19 +175,80 @@ test('status reads the approval from Codex, and spots a profile-only approval', 
 test('decline and per-project removal leave the repo and the other projects alone', async () => {
   const w = world({});
   await setup.main(['decline'], { project: w.project, env: w.env });
-  assert.deepStrictEqual(cx.registry(w.env), { projects: [], declined: [w.project] });
+  assert.deepStrictEqual(cx.registry(w.env), { projects: [], declined: [w.project], confidential: [] });
   assert.ok(!cx.optedIn(w.project, w.env));
   install(w);
-  assert.deepStrictEqual(cx.registry(w.env), { projects: [w.project], declined: [] });
+  assert.deepStrictEqual(cx.registry(w.env), { projects: [w.project], declined: [], confidential: [] });
   remove(w, { projectOnly: true });
   assert.ok(!cx.optedIn(w.project, w.env) && fs.existsSync(w.p.script));
 });
 
 test('TOML edits keep comments, other tables and look-alike keys', () => {
   const t = '# top\n[a]\nmodel = "x" # why\n\n[a.b]\nk = 1\n';
-  assert.strictEqual(setup.tomlSet(t, '', 'model', '"m"'), '# top\nmodel = "m"\n\n[a]\nmodel = "x" # why\n\n[a.b]\nk = 1\n'.replace('# top\nmodel = "m"', 'model = "m"\n# top'));
+  assert.strictEqual(setup.tomlSet(t, '', 'model', '"m"'), `model = "m"\n${t}`);
   assert.strictEqual(setup.locate(t, 'a', 'model').value, '"x"');
   assert.strictEqual(setup.locate(t, '', 'model').hit, -1);
   assert.strictEqual(setup.tomlDelete(t, 'a.b', 'k'), '# top\n[a]\nmodel = "x" # why\n');
   assert.strictEqual(setup.tomlDelete(setup.tomlSet(t, 'z', 'q', '1'), 'z', 'q'), t);
+  const odd = '"C:\\\\a=b (c)|d"'; // a path as a key: =, regex characters, the separator
+  assert.strictEqual(setup.locate(setup.tomlSet(t, 'z', odd, '"deny"'), 'z', odd).value, '"deny"');
+});
+
+test('confidential folders: denied with their worktrees, network off, opt-in ended; undone on removal', { timeout: 60000 }, () => {
+  const w = world(), all = path.join(w.home, 'clients'), client = path.join(all, 'a'), tree = path.join(w.home, 'client-hotfix');
+  fs.mkdirSync(client, { recursive: true });
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: client });
+  git('init', '-q'); git('commit', '-qm', 'x', '--allow-empty'); git('worktree', 'add', '-q', tree);
+  assert.ok(list(w, 'add', client).notes.some((n) => /only records the list/.test(n)), 'before install: just the list');
+  assert.deepStrictEqual([fs.existsSync(w.p.config) && read(w.p.config), cx.registry(w.env).confidential], [USER['config.toml'], [client]]);
+  install(w);
+  for (const d of [client, tree]) assert.ok(read(w.p.config).includes(deny(d)), d);
+  const keys = setup.barrier(w.env, [all]).map(([, k]) => k);
+  for (const d of [all, tree]) assert.ok(keys.includes(JSON.stringify(d)), 'a folder of repos: their worktrees too');
+  assert.ok(!/network/.test(read(w.p.profile)));
+  list(w, 'remove', client);
+  assert.ok(!read(w.p.config).includes('client') && read(w.p.profile).includes('allow_local_binding'));
+  assert.ok(list(w, 'add', w.project).notes.some((n) => /was opted into Codex/.test(n)));
+  assert.ok(!cx.optedIn(w.project, w.env));
+  assert.throws(() => setup.installPlan(w.project, w.env), /on your confidential list/);
+  for (const bad of [w.home, path.dirname(w.home), path.join(w.home, 'nope')]) assert.throws(() => setup.confidentialPlan('add', [bad], w.env), bad);
+  assert.ok(remove(w).notes.some((n) => n.includes('takes the read barrier away') && n.includes(w.project)));
+  assert.strictEqual(read(w.p.config), USER['config.toml']);
+});
+
+test('update from v1.5.0: sandbox_mode, which cancels the barrier, leaves the profile unless the user wrote it', () => {
+  for (const theirs of [false, true]) {
+    const w = world();
+    put(w.home, '.codex/camp.config.toml', 'sandbox_mode = "workspace-write"\n\n[sandbox_workspace_write]\nnetwork_access = true\n');
+    if (!theirs) put(w.home, '.codex/camp/state.json', JSON.stringify({ version: '1.5.0', fallback: false, profile: { '|sandbox_mode': '"workspace-write"', 'sandbox_workspace_write|network_access': 'true' } }));
+    install(w);
+    assert.strictEqual(/sandbox_mode/.test(read(w.p.profile)), theirs);
+  }
+});
+
+test('the user\'s own permission profile is kept, and the note says the barrier is off', () => {
+  const w = world({ 'config.toml': 'default_permissions = "mine"\n' });
+  assert.ok(install(w).notes.some((n) => /kept your default_permissions = "mine", so camp's read barrier is OFF/.test(n)));
+  assert.match(read(w.p.config), /^default_permissions = "mine"$/m);
+});
+
+test('status reports what the probe could reach, not what the settings say', async () => {
+  const w = world();
+  const ask = (sandbox) => setup.status(w.project, w.env, { list: async () => [], sandbox });
+  install(w);
+  const dev = await ask((args, _, __, ports) => ({ refused: 9, readable: [], ports: args.length ? ports : [] }));
+  assert.match(dev, /✅ plain `codex`: tried to read the 9 denied places that exist here, every one refused\n✅ plain `codex`: local ports are unreachable/);
+  assert.match(dev, /✅ `codex -p camp`: local ports are reachable \(for dev servers/);
+  assert.match(dev, /⚠️ MCP servers run outside Codex's sandbox.*: x\./);
+  list(w, 'add', path.join(w.home, 'client'));
+  const leak = await ask((args, _, __, ports) => ({ refused: 9, readable: args.length ? ['/secret'] : [], ports }));
+  assert.match(leak, /⚠️ `codex -p camp`: CAN READ \/secret/);
+  assert.match(leak, /⚠️ plain `codex`: local ports are reachable \(claude-mem's worker too/);
+  assert.match(await ask(() => { throw new Error('unknown flag'); }), /⚠️ plain `codex`: read barrier NOT proven \(unknown flag\)/);
+  assert.match(await ask(() => ({ refused: 0, readable: [], ports: [] })), /CAN READ everything, no deny entry is active/);
+  fs.mkdirSync(path.join(w.home, '.codex/x'), { recursive: true });
+  fs.writeFileSync(w.p.config, read(w.p.config).replace(deny(path.join(w.home, '.claude')), ''));
+  const drift = await ask(sealed);
+  assert.match(drift, /⚠️ read barrier: 1 entries missing or changed/);
+  assert.match(drift, /⚠️ unknown in .*: x\. If Codex keeps/);
 });

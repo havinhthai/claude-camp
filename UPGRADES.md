@@ -514,7 +514,42 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 **Known gaps:**
 - Windows: CI only. The full import is turned off there (openai/codex-plugin-cc#618), so Windows always gets the brief.
 - Redaction goes by assignment name, known key formats and secret file names. A secret outside those (a password written in a sentence, say) reaches Codex. It also masks some harmless values, such as `key: "username"`.
-- claude-mem search covers every project, so the `camp` profile disables its MCP server (`[plugins."claude-mem@…".mcp_servers.mcp-search] enabled = false`); session-start memory comes from hooks and is unaffected. Plain `codex` still has the tool. It is not a barrier: in two live tests Codex went to the worker's HTTP API, the SQLite file, or the other project's folder instead, despite the persona line. workspace-write limits writes, not reads. Codex's permission profiles can deny reads per folder (checked with `codex sandbox`), but the worker's loopback port would stay open — backlog.
+- claude-mem search covers every project, so the `camp` profile disables its MCP server (`[plugins."claude-mem@…".mcp_servers.mcp-search] enabled = false`); session-start memory comes from hooks and is unaffected. Plain `codex` still has the tool. It is not a barrier: in two live tests Codex went to the worker's HTTP API, the SQLite file, or the other project's folder instead, despite the persona line. workspace-write limits writes, not reads. Closed in v1.5.1 (§30).
 - claude-mem in Codex always runs the compiled launcher, which macOS 27 kills when it was built by Bun <1.4.1; `CLAUDE_MEM_LAUNCHER=node` converts Claude Code's hooks only.
 - Hook approvals are keyed by position. If a tool registered before camp is removed, Codex asks again.
 - Camp's command rules and the `CLAUDE.md` fallback apply to every Codex session, not only opted-in projects.
+
+## 30. Read barrier for Codex ✅ v1.5.1
+
+**Problem:** Codex's sandbox limits writes, not reads. In the v1.5.0 live tests Codex answered questions about another project from claude-mem's worker, its database and that project's folder. On a machine that also holds confidential projects, opting in any other project was enough.
+
+**Shipped:**
+- **A permission profile in the base `config.toml`** (`default_permissions = "camp"`, `[permissions.camp.filesystem]`), so plain `codex` is covered too. Denied: the folders on the user's confidential list with their git worktrees, and every store that mixes projects (`~/.claude`, `~/.claude-mem`, Codex's sessions, history and databases, shell history, other AI tools, the desktop apps).
+- **`camp.js codex confidential [add|remove <folder>…]`:** a user-level list. No repo says about itself that it is confidential. With one entry or more, the profile no longer opens loopback and claude-mem's search is off in plain `codex` as well. A listed project can't be opted in.
+- **The hook writes the brief.** The model can't read Claude's store any more, so SessionStart (which runs unsandboxed) puts this project's brief into `.camp/resume.md` when Claude worked here last. Codex → Claude: Claude Code makes the brief itself.
+- **The hook follows no link out of the project,** and takes the transcript path in `.camp/active.json` only if it is this project's own conversation. The model can write those files; without this, a planted link would have made the hook fetch a denied file for it.
+- **`codex status` proves it:** a probe run by `codex sandbox`, plain and with `-p camp`, tries every denied place, a port camp opens for the test, and claude-mem's port. It also warns when Codex is newer than 0.179.0, when an unknown item appears in `~/.codex`, and names MCP servers outside the sandbox.
+- **Redaction:** Telegram bot IDs of 5–16 digits; the output of `.netrc`, `.pgpass`, `.npmrc`, `.git-credentials`, `.kube/config` and `.docker/config.json` is left out.
+
+**Measured** (Codex CLI 0.179.0, macOS 27.3, synthetic files, temporary `CODEX_HOME`):
+
+| Check | Result |
+| --- | --- |
+| Deny in the base config, plain `codex` | refused for the shell, `view_image`, `--add-dir`, and a real sub-agent |
+| Other spellings | letter case, `/System/Volumes/Data/…`, a symlink, a hard link, moving the folder: all refused |
+| `sandbox_mode` in a profile, or `-s` on the command line | **cancels the deny.** The v1.5.0 profile had it; the update takes it out |
+| Loopback port opened outside the sandbox | unreachable without network, in plain `codex` too; open with `enabled = true` + `allow_local_binding`, internet still blocked |
+| A command the user approves to run unsandboxed | with any deny active: denied folders stay closed, writes outside the project work, **no internet and no loopback** (v1.5.0: everything open). So `git push`, installs and `gh` move to the user's terminal; no stable per-command switch in 0.179.0 |
+| `git add … && git commit …` | one question, commit succeeds, same as v1.5.0 |
+| Hooks | run unsandboxed: a test hook read a denied file |
+| MCP servers | run unsandboxed: a test server read a denied file, and `code-review-graph` answered for a denied repository. Inside `codex sandbox --` both are refused |
+| Denying `~/.codex` whole with exceptions | Node can't start scripts below it (camp's, a skill's), and a pattern deny beats every exception; hence a list of names |
+| The hook on a 100 MB transcript | 0.2 s |
+
+**Alternative for the port:** claude-mem has an optional API token (`CLAUDE_MEM_LOCAL_API_TOKEN`): every route except the health check then needs it, and it lives in `~/.claude-mem/settings.json`, which is denied. Dev servers could stay reachable. Not built: it changes claude-mem's own settings. It has no Unix socket.
+
+**Known gaps:**
+- MCP servers, confidential files outside the listed folders, and `-s`: see "Read barrier" in the README. The strongest separation is a separate macOS user.
+- A worktree created outside its project after the last `codex install` is open until the next one. `status` reports it as a missing entry.
+- The deny entries name the confidential folders, and Codex tells its model about them: names are visible, contents are not.
+- Linux and Windows: the settings are written and `status` runs the same proof, but nobody has measured the barrier there.
