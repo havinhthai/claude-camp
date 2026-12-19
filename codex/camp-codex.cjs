@@ -50,7 +50,7 @@ function mainCheckout(dir) {
   return real(m ? path.resolve(dir, m[1]) : dir);
 }
 
-const registry = (env) => { const r = json(path.join(campDir(env), 'projects.json')) || {}; return { projects: r.projects || [], declined: r.declined || [], confidential: r.confidential || [] }; };
+const registry = (env) => { const r = json(path.join(campDir(env), 'projects.json')) || {}; return { projects: r.projects || [], declined: r.declined || [], confidential: r.confidential || [], ...(typeof r.barrier === 'boolean' ? { barrier: r.barrier } : {}) }; }; // no `barrier`: the user was never asked
 const optedIn = (project, env) => registry(env).projects.includes(mainCheckout(project));
 
 // ---- persona and rules --------------------------------------------------------------------------
@@ -100,6 +100,8 @@ function context(event, project, input, { env = process.env, version = '?', noti
   const want = profileModel(env);
   if (want && input.model && input.model !== want) lines.push(`Tell the user once: this session runs \`${input.model}\`, not camp's \`${want}\`, so the camp profile is probably off. Start with \`codex -p ${PROFILE}\`.`);
   if (fs.existsSync(path.join(project, 'AGENTS.md')) && fs.existsSync(path.join(project, 'CLAUDE.md'))) lines.push('This repo has an AGENTS.md, so Codex did not load CLAUDE.md. Read CLAUDE.md in full now.');
+  const reg = registry(env);
+  if (reg.barrier) lines.push(`The user turned camp's read barrier on. Commands get no internet, not even approved ones: for \`git push\`, installs and \`gh\`, give the user the exact command for their own terminal.${reg.confidential.length ? ' Local ports are closed too, whatever the persona says: a check against a running app waits for Claude Code; say so.' : ''} A denied read is an answer, not a problem to work around.`);
   if (notice) lines.push(notice);
   const persona = path.join(project, '.claude', 'PmCamp.persona.md');
   const pointer = `You are PmCamp, this project's PM. Your persona did not fit: Read ${persona} in full now and follow it. Tell the user it must be trimmed.`;

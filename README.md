@@ -11,7 +11,7 @@ Brief one project manager — it plans, delegates to sub-agents, verifies, and s
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-Plugin-d97757.svg)](https://code.claude.com)
 [![Version](https://img.shields.io/badge/version-1.5.1-3fb950.svg)](#)
 
-> **v1.5.1** — A read barrier for Codex. Codex's sandbox limits what it writes, not what it reads, so any session could open another project or a past conversation. Camp now denies those reads in every Codex session, plain `codex` included: the projects you list as confidential, and every folder where Claude Code, Codex, claude-mem and other tools mix projects. `codex status` proves it by trying. See [Read barrier](#read-barrier), including what it can't cover.
+> **v1.5.1** — An optional read barrier for Codex. Codex's sandbox limits what it writes, not what it reads, so any session can open another project or a past conversation. If you turn the barrier on, camp denies those reads in every Codex session, plain `codex` included, and `codex status` proves it by trying. It costs internet access for every command Codex runs, so it is off until you say yes. See [Read barrier](#read-barrier), including what it can't cover.
 
 > **v1.5.0** — Continue a camp project in Codex CLI, and come back. When the Claude quota runs out, `/camp:handoff codex` (or one command in a plain terminal) carries the conversation over; PmCamp, the project rules and `CLAUDE.md` load in Codex through one user-level hook. Off by default, opted in per project, and no tracked file in the repo changes. Uncommitted work can no longer close a milestone as `PASS`. caveman is no longer installed; `/basecamp` still warns when it is always on. Claude sessions load exactly the same persona text as v1.4.0. See [Using camp with Codex](#using-camp-with-codex).
 
@@ -194,11 +194,11 @@ PmCamp labels claims about status, causes and outside systems: ✅ confirmed (wi
 
 For when the Claude quota runs out mid-project: continue in [Codex CLI](https://github.com/openai/codex), then come back. Needs Codex CLI ≥0.179.0, installed and logged in by you.
 
-**Read this first.** Codex sends what it reads in the project, and any conversation you hand over, to OpenAI under your own account. Camp never opts a project in by itself, so decide per project, especially for a client's code.
+**Read this first.** Codex sends what it reads in the project, and any conversation you hand over, to OpenAI under your own account. Camp never opts a project in by itself, so decide per project, especially for a client's code. Recommended: turn off training in ChatGPT → Settings → Data Controls → Improve the model for everyone. Codex can also read every other folder on your disk; the optional [read barrier](#read-barrier) closes that.
 
 ### Turn it on
 
-1. Run `/basecamp refresh` in the project and answer **Yes** to the Codex question. You see a diff of your user-level Codex files, and every file is backed up before it is written. No tracked file in the repo changes; `.camp/` goes into this clone's `.git/info/exclude`.
+1. Run `/basecamp refresh` in the project and answer **Yes** to the Codex question. You see a diff of your user-level Codex files, and every file is backed up before it is written. Once per machine it then asks about the [read barrier](#read-barrier); No is the default. No tracked file in the repo changes; `.camp/` goes into this clone's `.git/info/exclude`.
 2. Open plain `codex` in the project once and approve the three "camp" hooks when it asks.
 3. From then on, start Codex with the camp profile: `codex -p camp`.
 
@@ -207,8 +207,8 @@ What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
 | Added | What it does |
 | --- | --- |
 | three hook entries + `camp/camp-codex.cjs` | load PmCamp and `.claude/rules/` in opted-in projects; sub-agents get the rules, never the persona. Any other camp project gets one "off for this project" line |
-| `camp.config.toml` (the `camp` profile) | model, effort, approval on request, internet blocked; local dev servers reachable unless you listed a confidential project |
-| `default_permissions` and `[permissions.camp.filesystem]` in `config.toml` | the [read barrier](#read-barrier) — in every project |
+| `camp.config.toml` (the `camp` profile) | model, effort, workspace sandbox, approval on request, local dev servers reachable, internet blocked until you approve a command |
+| only if you turn it on: `default_permissions`, `[permissions.camp.filesystem]` and two MCP changes in `config.toml` | the [read barrier](#read-barrier) — in every project |
 | `project_doc_fallback_filenames` in `config.toml` | Codex reads `CLAUDE.md` where a folder has no `AGENTS.md` — in every project |
 | `rules/camp.rules` | `git add`, commits, pushes, tags, releases, publishes and deploys ask you — in every project |
 | a short block in `AGENTS.md` | makes Codex tell you when camp's hook did not run |
@@ -222,7 +222,7 @@ What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
 | Claude → Codex, quota already gone | in a plain terminal, in the project: `node ~/.codex/camp/camp-codex.cjs resume --from claude`, then run the command it prints |
 | Codex → Claude | ask for the `camp-handoff` skill, then `claude "/camp:handoff resume"`; Claude Code makes the brief itself |
 
-A conversation up to about 30k tokens moves over whole. A longer one, every switch on Windows, and every switch back to Claude use a short brief instead: the last exchanges, git state, and pointers to `docs/STATUS.md` and the Superpowers ledger. `--full` moves a long one whole anyway; a 1.2 MB session cost 270k uncached tokens on its first turn. Transcripts are only read, on your machine, and never by Codex's model: the hook, Claude Code or your terminal writes the brief into the project's `.camp/`, and the model reads that. Both the brief and the conversation Codex imports go through a copy in which text that looks like a secret (API keys, tokens, passwords, private keys) is masked. The output of a command or tool that read a `.env*`, `*.pem`, `*.key`, `*credentials*`, `*secret*`, `.netrc`, `.pgpass`, `.npmrc`, `.kube/config` or `.docker/config.json` file is left out. The masking catches common formats, not every secret, so don't paste secrets into a session you plan to hand over.
+A conversation up to about 30k tokens moves over whole. A longer one, every switch on Windows, and every switch back to Claude use a short brief instead: the last exchanges, git state, and pointers to `docs/STATUS.md` and the Superpowers ledger. `--full` moves a long one whole anyway; a 1.2 MB session cost 270k uncached tokens on its first turn. Transcripts are only read, on your machine, and the switch never needs Codex's model to do it: the hook, Claude Code or your terminal writes the brief into the project's `.camp/`, and the model reads that. Both the brief and the conversation Codex imports go through a copy in which text that looks like a secret (API keys, tokens, passwords, private keys) is masked. The output of a command or tool that read a `.env*`, `*.pem`, `*.key`, `*credentials*`, `*secret*`, `.netrc`, `.pgpass`, `.npmrc`, `.kube/config` or `.docker/config.json` file is left out. The masking catches common formats, not every secret, so don't paste secrets into a session you plan to hand over.
 
 Three habits keep the project straight:
 
@@ -237,7 +237,8 @@ Don't use Codex's own `/import` for this: it selects the last 30 days of **every
 `/basecamp refresh` updates the Codex files along with the project's copies. To run the commands yourself, use `scripts/camp.js` from the installed plugin or from a clone of this repository:
 
 ```text
-node <claude-camp>/scripts/camp.js codex status              # versions, local edits, hook approvals, last run, proof of the read barrier
+node <claude-camp>/scripts/camp.js codex status              # versions, local edits, hook approvals, last run, the read barrier and its proof
+node <claude-camp>/scripts/camp.js codex barrier             # what it does and costs; `on` / `off` to change it (a diff; add --yes to apply)
 node <claude-camp>/scripts/camp.js codex confidential        # the list; `add <folder>…` / `remove <folder>…` to change it
 node <claude-camp>/scripts/camp.js codex remove --project    # this project only (a diff; add --yes to apply)
 node <claude-camp>/scripts/camp.js codex remove              # everything camp added (the read barrier too), and nothing else
@@ -245,19 +246,30 @@ node <claude-camp>/scripts/camp.js codex remove              # everything camp a
 
 ### Read barrier
 
-Codex normally lets the model read your whole disk. Camp adds a permission profile to `~/.codex/config.toml` that denies reading, in plain `codex` as well as `codex -p camp`:
+**Off unless you turn it on.** Codex normally lets the model read your whole disk: other projects, past conversations, login files. The barrier denies that, in plain `codex` as well as `codex -p camp`, in every project on the machine, camp or not. Know the price first:
 
-- **The projects you list as confidential**, with their git worktrees: `node <claude-camp>/scripts/camp.js codex confidential add ~/work/client`. Listing at least one also closes local ports to Codex, because claude-mem's worker would answer questions about every project there. Codex then can't check a running dev server; do that in Claude Code. A worktree you create later, outside the listed folder, needs another `codex install`.
+- **No command Codex runs gets internet, not even one you approve,** in every project. `git push`, `npm install` and `gh` move to your own terminal. (Codex 0.179.0 keeps its sandbox on approved commands as soon as one read is denied.)
+- **Listing a confidential folder also blocks local dev servers in Codex,** because claude-mem's worker would answer questions about every project through a local port. Check a running app in Claude Code instead.
+- **MCP servers run outside the barrier.** Camp handles two, as part of the diff you confirm: `code-review-graph` runs inside the sandbox from its installed command (`status` warns when that version changes), and `agentmemory` is turned off in Codex. Any other server stays outside; `status` names it.
+
+`/basecamp` asks once, and so does `codex install` in a terminal. By hand:
+
+```text
+node <claude-camp>/scripts/camp.js codex confidential add ~/work/client --yes   # optional, any number of folders
+node <claude-camp>/scripts/camp.js codex barrier on                             # a diff; add --yes to apply; `off` puts everything back
+```
+
+What it denies:
+
+- **The folders you list as confidential**, with their git worktrees. A worktree you create later, outside the listed folder, needs another `codex install`.
 - **Every store that mixes projects:** `~/.claude`, `~/.claude-mem`, Codex's own sessions, history and databases, shell history, and the same for Cursor, Gemini, Copilot and the desktop apps.
+- **Logins:** `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`. If you sign commits, the key folder stays readable and camp says so: SSH signing then works, GPG signing doesn't (the sandbox blocks `gpg-agent`), so sign those in your terminal. Yarn 1 stops when `~/.npmrc` exists and can't be read; npm and pnpm don't mind.
 
-Codex keeps reading its skills, plugins and the rest of the disk. `codex status` runs a small program inside Codex's real sandbox that tries every denied place and claude-mem's port, with and without the profile, and prints what got through. Run it after each Codex update: the barrier was measured on 0.179.0 on macOS, and a setting a newer version no longer knows can fail open.
-
-**What it costs:** while the barrier is on, Codex 0.179.0 gives commands no internet, not even ones you approve, in any project. Run `git push`, `npm install` and `gh` in your own terminal. Approved commits work as before, and an approved command still can't read a denied folder.
+Codex keeps reading its skills, plugins and the rest of the disk. Approved commits work, and an approved command still can't read a denied folder. `codex status` runs a small program inside Codex's real sandbox that tries every denied place and claude-mem's port, with and without the profile, and prints what got through. Run it after each Codex update: the barrier was measured on 0.179.0 on macOS, and a setting a newer version no longer knows can fail open.
 
 What it can't cover:
 
 - **Confidential files outside the listed folders,** such as a client's PDF in Downloads or a copy in another project. List that folder too, or keep such files inside the project.
-- **MCP servers.** Codex starts them outside its sandbox, and they read what they like. `code-review-graph` opens the graph of any repository it is asked about; a memory server answers for all projects. `codex status` names the ones you have. Camp doesn't change another tool's entry. You can put `code-review-graph` inside the sandbox (`command = "codex"`, `args = ["sandbox", "--", "code-review-graph", "serve"]`, needs the installed command rather than `uvx`), or set `enabled = false`.
 - **`-s` / `--sandbox` on the command line, or `sandbox_mode` in a profile.** Either one switches the barrier off. Don't use them.
 - **What was already handed over.** A brief or an imported conversation contains whatever was said in it.
 
@@ -265,7 +277,7 @@ For the strongest separation, keep confidential clients under a separate macOS u
 
 ### Shared memory
 
-With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool starts a session with what both recorded about this project. Its search tool covers every project on the machine, so the `camp` profile turns it off in Codex; Claude Code keeps it. Plain `codex` keeps it too, until you list a confidential project: then it is off everywhere in Codex. The [read barrier](#read-barrier) closes claude-mem's database, and with a confidential project listed also its local API.
+With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool starts a session with what both recorded about this project. Its search tool covers every project on the machine, so the `camp` profile turns it off in Codex; Claude Code keeps it. Plain `codex` keeps it too. This removes the tool; it doesn't lock the data: asked about another project, Codex has found its way through claude-mem's local API and database. The optional [read barrier](#read-barrier) closes the database, and with a confidential folder listed also the API and the search tool in plain `codex`.
 
 On macOS 27, Codex gets no memory until claude-mem's launcher is rebuilt: `bun upgrade` (1.4.1 or newer), then `npx claude-mem install`. `CLAUDE_MEM_LAUNCHER=node` fixes Claude Code only.
 

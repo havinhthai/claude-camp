@@ -335,3 +335,11 @@ test('probe lists what it can read and dial; resume inside the sandbox explains 
     await assert.rejects(cx.resume(['--from', 'claude', '--print'], { cwd: w.project, env: w.env }), /inside Codex's sandbox, on purpose/);
   } finally { fs.chmodSync(shut, 0o755); }
 });
+
+test('the hook tells the model about the barrier only when the user turned it on', () => {
+  const w = world(), start = { hook_event_name: 'SessionStart', source: 'startup' };
+  const at = (extra) => { put(w.home, '.codex/camp/projects.json', JSON.stringify({ projects: [w.project], ...extra })); return codexHook(w, start); };
+  assert.ok(!at({ barrier: false, confidential: ['/c'] }).includes('read barrier'));
+  assert.ok(/no internet, not even approved ones/.test(at({ barrier: true })) && !/Local ports/.test(at({ barrier: true })));
+  assert.match(at({ barrier: true, confidential: ['/c'] }), /Local ports are closed too/);
+});

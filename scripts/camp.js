@@ -5,7 +5,7 @@
 //   node camp.js copy <plugin file>... [--backup]   stamped copies (e.g. rules/core.md, workflows/readiness.md)
 //   node camp.js memsize                       auto-memory MEMORY.md path + size
 //   node camp.js version                       running Claude Code version vs camp's minimum
-//   node camp.js codex install | status | remove | decline | confidential   Codex support (nothing in the repo changes)
+//   node camp.js codex install | status | remove | decline | barrier | confidential   Codex support (nothing in the repo changes)
 //   node camp.js resume --from claude|codex    continue the other tool's last session
 const fs = require('fs');
 const os = require('os');
@@ -174,7 +174,7 @@ if (require.main === module) {
         catch (e) { console.error(`camp: ${e.message}`); process.exitCode = 1; }
       }
     } else {
-      console.error('usage: node camp.js audit | copy <plugin file>... [--backup] | memsize | version | codex install|status|remove|decline|confidential | resume --from claude|codex');
+      console.error('usage: node camp.js audit | copy <plugin file>... [--backup] | memsize | version | codex install|status|remove|decline|barrier|confidential | resume --from claude|codex');
       process.exitCode = 2;
     }
   } catch (e) { console.error(`camp: ${e.message}`); process.exitCode = 1; }

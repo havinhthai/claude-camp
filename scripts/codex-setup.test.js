@@ -30,6 +30,8 @@ function world(files = USER) {
 }
 const install = (w, opts) => { const t = setup.installPlan(w.project, w.env, opts); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
 const list = (w, op, ...dirs) => { if (op === 'add') dirs.forEach((d) => fs.mkdirSync(d, { recursive: true })); const t = setup.confidentialPlan(op, dirs, w.env); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
+const crg = () => '2.3.3';
+const barrier = (w, on = true, opts = {}) => { const t = setup.barrierPlan(on, w.env, { crg, ...opts }); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
 const remove = (w, opts) => { const t = setup.removePlan(w.project, w.env, opts); if (t.plan.length) setup.apply(t, w.env, ok); return t; };
 
 test('install, then remove, gives back the exact files that were there', () => {
@@ -45,25 +47,22 @@ test('install, then remove, gives back the exact files that were there', () => {
 test('golden: what install writes next to the user\'s own entries', () => {
   const w = world();
   install(w);
-  const config = read(w.p.config);
-  assert.ok(config.startsWith(`project_doc_fallback_filenames = ["CLAUDE.md"]\nmodel = "mine" # keep\ndefault_permissions = "camp"\n${USER['config.toml'].slice(22)}\n[permissions.camp.filesystem]\n":root" = "read"\n":workspace_roots" = { "." = "write" }\n`), config);
-  for (const d of ['.claude', '.claude-mem', '.codex/sessions', '.codex/*.sqlite*', '.zsh_history']) assert.ok(config.includes(deny(path.join(w.home, d))), d);
-  for (const d of ['.codex', '.codex/camp', '.codex/skills', '.agents']) assert.ok(!config.includes(deny(path.join(w.home, d))), d);
+  assert.strictEqual(read(w.p.config), `project_doc_fallback_filenames = ["CLAUDE.md"]\n${USER['config.toml']}`, 'no read barrier unless asked for');
   assert.strictEqual(fs.readFileSync(w.p.profile, 'utf8'), `model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 approval_policy = "on-request"
+sandbox_mode = "workspace-write"
 
 [agents]
 default_subagent_model = "gpt-6.2-sol"
 default_subagent_reasoning_effort = "medium"
 
-[permissions.camp.network]
-enabled = true
-allow_local_binding = true
-
 [features.network_proxy]
 enabled = true
 allow_local_binding = true
+
+[sandbox_workspace_write]
+network_access = true
 `);
   const { hooks } = JSON.parse(fs.readFileSync(w.p.hooks, 'utf8'));
   assert.deepStrictEqual([hooks.SessionStart.length, hooks.SessionStart[0].hooks[0].command, Object.keys(hooks)], [2, 'theirs', ['SessionStart', 'SubagentStart', 'Stop']]);
@@ -118,7 +117,7 @@ test('claude-mem search is turned off in the profile only, and status says when 
   assert.match(await status(), /✅ claude-mem search \(all projects\) is off/);
   fs.writeFileSync(w.p.profile, setup.tomlDelete(fs.readFileSync(w.p.profile, 'utf8'), table, 'enabled')); // claude-mem added after camp looks the same
   assert.match(await status(), /⚠️ claude-mem search can read every project/);
-  list(w, 'add', path.join(w.home, 'client')); // now plain codex loses it too
+  list(w, 'add', path.join(w.home, 'client')); barrier(w); // now plain codex loses it too
   assert.strictEqual(setup.locate(read(w.p.config), table, 'enabled').value, 'false');
   assert.match(await status(), /✅ claude-mem search \(all projects\) is off in every Codex session/);
   remove(w);
@@ -155,7 +154,7 @@ test('broken hooks.json: refuses before writing anything', () => {
 test('existing fallback list is the user\'s: a note, no edit', () => {
   const w = world({ 'config.toml': 'project_doc_fallback_filenames = ["TEAM.md"]\n' });
   assert.ok(install(w).notes.some((n) => /already sets project_doc_fallback_filenames/.test(n)));
-  assert.match(read(w.p.config), /^project_doc_fallback_filenames = \["TEAM\.md"\]\ndefault_permissions/);
+  assert.strictEqual(read(w.p.config), 'project_doc_fallback_filenames = ["TEAM.md"]\n');
 });
 
 test('status reads the approval from Codex, and spots a profile-only approval', async () => {
@@ -199,11 +198,13 @@ test('confidential folders: denied with their worktrees, network off, opt-in end
   fs.mkdirSync(client, { recursive: true });
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: client });
   git('init', '-q'); git('commit', '-qm', 'x', '--allow-empty'); git('worktree', 'add', '-q', tree);
-  assert.ok(list(w, 'add', client).notes.some((n) => /only records the list/.test(n)), 'before install: just the list');
+  assert.ok(list(w, 'add', client).notes.some((n) => /only records your choice/.test(n)), 'before install: just the list');
   assert.deepStrictEqual([fs.existsSync(w.p.config) && read(w.p.config), cx.registry(w.env).confidential], [USER['config.toml'], [client]]);
-  install(w);
+  assert.ok(install(w).notes.some((n) => /barrier is off, so Codex CAN read/.test(n)));
+  assert.ok(!read(w.p.config).includes(client));
+  barrier(w);
   for (const d of [client, tree]) assert.ok(read(w.p.config).includes(deny(d)), d);
-  const keys = setup.barrier(w.env, [all]).map(([, k]) => k);
+  const keys = setup.barrier(w.env, { projects: [], confidential: [all] }).map(([, k]) => k);
   for (const d of [all, tree]) assert.ok(keys.includes(JSON.stringify(d)), 'a folder of repos: their worktrees too');
   assert.ok(!/network/.test(read(w.p.profile)));
   list(w, 'remove', client);
@@ -218,26 +219,34 @@ test('confidential folders: denied with their worktrees, network off, opt-in end
   assert.strictEqual(read(w.p.config), USER['config.toml']);
 });
 
-test('update from v1.5.0: sandbox_mode, which cancels the barrier, leaves the profile unless the user wrote it', () => {
+test('barrier on: sandbox_mode, which cancels it, leaves the profile unless the user wrote it', () => {
   for (const theirs of [false, true]) {
     const w = world();
     put(w.home, '.codex/camp.config.toml', 'sandbox_mode = "workspace-write"\n\n[sandbox_workspace_write]\nnetwork_access = true\n');
     if (!theirs) put(w.home, '.codex/camp/state.json', JSON.stringify({ version: '1.5.0', fallback: false, profile: { '|sandbox_mode': '"workspace-write"', 'sandbox_workspace_write|network_access': 'true' } }));
+    const before = read(w.p.profile);
     install(w);
+    if (!theirs) assert.ok(read(w.p.profile).startsWith('sandbox_mode = "workspace-write"'), before); // an update alone changes nothing here
+    assert.strictEqual(barrier(w).notes.some((n) => /Your own `sandbox_mode`.*cancels/.test(n)), theirs);
     assert.strictEqual(/sandbox_mode/.test(read(w.p.profile)), theirs);
   }
 });
 
 test('the user\'s own permission profile is kept, and the note says the barrier is off', () => {
   const w = world({ 'config.toml': 'default_permissions = "mine"\n' });
-  assert.ok(install(w).notes.some((n) => /kept your default_permissions = "mine", so camp's read barrier is OFF/.test(n)));
+  install(w);
+  assert.ok(barrier(w).notes.some((n) => /kept your default_permissions = "mine", so camp's read barrier is OFF/.test(n)));
   assert.match(read(w.p.config), /^default_permissions = "mine"$/m);
 });
 
 test('status reports what the probe could reach, not what the settings say', async () => {
   const w = world();
-  const ask = (sandbox) => setup.status(w.project, w.env, { list: async () => [], sandbox });
+  const ask = (sandbox) => setup.status(w.project, w.env, { list: async () => [], sandbox, crg });
   install(w);
+  assert.match(await ask(() => assert.fail('nothing to prove')), /· read barrier: OFF \(you were never asked\)/);
+  barrier(w, false);
+  assert.match(await ask(sealed), /· read barrier: OFF \(your choice\)/);
+  barrier(w);
   const dev = await ask((args, _, __, ports) => ({ refused: 9, readable: [], ports: args.length ? ports : [] }));
   assert.match(dev, /✅ plain `codex`: tried to read the 9 denied places that exist here, every one refused\n✅ plain `codex`: local ports are unreachable/);
   assert.match(dev, /✅ `codex -p camp`: local ports are reachable \(for dev servers/);
@@ -253,4 +262,78 @@ test('status reports what the probe could reach, not what the settings say', asy
   const drift = await ask(sealed);
   assert.match(drift, /⚠️ read barrier: 1 entries missing or changed/);
   assert.match(drift, /⚠️ unknown in .*: x\. If Codex keeps/);
+});
+
+test('barrier on, then off, gives back the exact configuration; logins denied; MCP servers handled', () => {
+  const mcp = '[mcp_servers.graph]\ncommand = "uvx" # latest\nargs = ["code-review-graph", "serve", "--tools", "a"]\n\n[mcp_servers.mem]\ncommand = "npx"\nargs = ["-y", "@agentmemory/mcp"]\n\n[mcp_servers.mem.env]\nURL = "x"\n\n[mcp_servers.other]\ncommand = "o"\n';
+  const w = world({ 'config.toml': mcp });
+  install(w);
+  const before = w.snap(), t = barrier(w), on = read(w.p.config), at = (table, key) => setup.locate(on, table, key).value;
+  assert.ok(t.notes.some((n) => n === setup.BARRIER), 'the cost comes with the diff');
+  for (const d of ['.claude', '.claude-mem', '.codex/sessions', '.codex/*.sqlite*', '.zsh_history', '.ssh', '.aws', '.config/gh', '.gnupg', '.docker', '.kube', '.npmrc', '.netrc', '.git-credentials']) assert.ok(on.includes(deny(path.join(w.home, d))), d);
+  for (const d of ['.codex', '.codex/camp', '.codex/skills', '.agents']) assert.ok(!on.includes(deny(path.join(w.home, d))), d);
+  assert.deepStrictEqual([at('mcp_servers.graph', 'command'), at('mcp_servers.graph', 'args'), at('mcp_servers.mem', 'enabled'), at('mcp_servers.other', 'enabled')],
+    ['"codex"', '["sandbox", "-P", "camp", "--", "code-review-graph", "serve", "--tools", "a"]', 'false', null]);
+  assert.strictEqual(at('mcp_servers.graph', 'env_vars'), '["CODEX_HOME"]');
+  assert.deepStrictEqual(barrier(w).plan, [], 'stable');
+  assert.ok(barrier(w, true, { crg: () => '2.4.0' }).notes.some((n) => /is now 2\.4\.0; the barrier was set up with 2\.3\.3/.test(n)));
+  barrier(w, false);
+  const after = w.snap(), reg = '.codex/camp/projects.json', state = '.codex/camp/state.json';
+  for (const o of [before, after]) { delete o[reg]; delete o[state]; }
+  assert.deepStrictEqual(after, before);
+  barrier(w); remove(w);
+  assert.strictEqual(read(w.p.config), mcp, 'removing camp with the barrier on restores it too');
+});
+
+test('a code-review-graph that can\'t run inside the barrier is switched off, not left outside', () => {
+  for (const [args, version] of [['["code-review-graph", "serve"]', () => null], ['[\n  "code-review-graph", "serve"\n]', crg]]) {
+    const text = `[mcp_servers.g]\ncommand = "code-review-graph"\nargs = ${args}\n`, w = world({ 'config.toml': text });
+    install(w);
+    assert.ok(barrier(w, true, { crg: version }).notes.some((n) => /code-review-graph is off in Codex/.test(n)));
+    assert.strictEqual(setup.locate(read(w.p.config), 'mcp_servers.g', 'enabled').value, 'false');
+    barrier(w, false);
+    assert.ok(read(w.p.config).endsWith(text));
+  }
+});
+
+test('signed commits: the key folder stays readable, for SSH and GPG, also when one repo signs', () => {
+  for (const [format, folder, other] of [['ssh', '.ssh', '.gnupg'], ['openpgp', '.gnupg', '.ssh']]) {
+    const w = world();
+    install(w);
+    for (const kv of [['commit.gpgsign', 'true'], ['gpg.format', format]]) execFileSync('git', ['config', ...kv], { cwd: w.project });
+    assert.ok(barrier(w).notes.some((n) => n.includes(`~/${folder} stays readable`)));
+    const config = read(w.p.config);
+    assert.ok(!config.includes(deny(path.join(w.home, folder))) && config.includes(deny(path.join(w.home, other))), format);
+  }
+});
+
+test('the barrier question: costs first, No by default, Yes asks for folders and shows the diff', async () => {
+  const w = world(), said = [];
+  install(w);
+  fs.mkdirSync(path.join(w.home, 'client'));
+  const ask = (...answers) => setup.askBarrier(w.env, async (q) => { said.push(q); return answers.shift(); }, { crg, check: ok });
+  assert.match(await setup.askBarrier(w.env, null), /You haven't answered this yet, so it is off/);
+  assert.strictEqual(cx.registry(w.env).barrier, undefined);
+  assert.match(await ask(''), /Read barrier: off/);
+  assert.strictEqual(cx.registry(w.env).barrier, false);
+  for (const cost of ['No command Codex runs gets internet, not even one you approve, in every project', 'blocks local dev servers', 'MCP servers run outside the barrier']) assert.ok(said[0].includes(cost), cost);
+  assert.match(await ask('y', '~/client', 'n'), /Nothing changed/);
+  assert.ok(said.at(-1).includes(`+ ${deny(path.join(w.home, 'client')).trim()}`));
+  assert.ok(!read(w.p.config).includes('default_permissions'));
+  assert.match(await ask('y', `~/client, `, 'yes'), /Read barrier: on\. Backup/);
+  assert.ok(read(w.p.config).includes(deny(path.join(w.home, 'client'))) && cx.registry(w.env).barrier);
+});
+
+test('status: a changed code-review-graph and an unprotected confidential list are warnings', async () => {
+  const w = world({ 'config.toml': '[mcp_servers.g]\ncommand = "uvx"\nargs = ["code-review-graph", "serve"]\n' });
+  let graph = 'refused';
+  const ask = (v) => setup.status(w.project, w.env, { list: async () => [], sandbox: sealed, crg: () => v, inside: async () => graph });
+  install(w); barrier(w);
+  assert.match(await ask('2.3.3'), /✅ code-review-graph: started inside the sandbox, refused a denied folder/);
+  graph = 'does not start';
+  assert.match(await ask('2.3.3'), /⚠️ code-review-graph inside the sandbox: does not start/);
+  assert.match(await ask('2.4.0'), /⚠️ code-review-graph is 2\.4\.0; the barrier was set up with 2\.3\.3/);
+  assert.ok(!/MCP servers run outside/.test(await ask('2.3.3')));
+  barrier(w, false); list(w, 'add', path.join(w.home, 'client'));
+  assert.match(await ask('2.3.3'), /⚠️ The read barrier is off, so Codex CAN read/);
 });
