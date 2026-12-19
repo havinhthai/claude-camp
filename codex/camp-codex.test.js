@@ -15,7 +15,7 @@ const PERSONA = '<!-- claude-camp: PmCamp.persona.md v1.5.0 · sha256:abc -->\n#
 
 // A temp home with one camp project; opted in unless told otherwise.
 function world({ optIn = true, files = {} } = {}) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'camp-cx-')));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'camp-cx-')));
   const project = path.join(home, 'p');
   for (const [rel, body] of Object.entries({ '.git/HEAD': 'ref: refs/heads/main\n', '.claude/PmCamp.persona.md': PERSONA, '.claude/rules/core.md': '---\ndescription: x\n---\n\n# Core rules\n- English only.\n', 'CLAUDE.md': '# P\n', ...files })) put(project, rel, body);
   const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex') };

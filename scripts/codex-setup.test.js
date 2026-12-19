@@ -19,7 +19,7 @@ const USER = {
   'AGENTS.md': '# My own rules\n\nBe nice.\n',
 };
 function world(files = USER) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'camp-setup-')));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'camp-setup-')));
   const project = path.join(home, 'p');
   put(project, '.claude/PmCamp.persona.md', '# PmCamp\n');
   execFileSync('git', ['init', '-q'], { cwd: project });
@@ -211,6 +211,8 @@ test('confidential folders: denied with their worktrees, network off, opt-in end
   assert.ok(list(w, 'add', w.project).notes.some((n) => /was opted into Codex/.test(n)));
   assert.ok(!cx.optedIn(w.project, w.env));
   assert.throws(() => setup.installPlan(w.project, w.env), /on your confidential list/);
+  const typed = path.join(w.home, 'P'); // same folder where letter case doesn't count
+  if (fs.existsSync(typed)) assert.throws(() => setup.installPlan(typed, w.env), /on your confidential list/);
   for (const bad of [w.home, path.dirname(w.home), path.join(w.home, 'nope')]) assert.throws(() => setup.confidentialPlan('add', [bad], w.env), bad);
   assert.ok(remove(w).notes.some((n) => n.includes('takes the read barrier away') && n.includes(w.project)));
   assert.strictEqual(read(w.p.config), USER['config.toml']);

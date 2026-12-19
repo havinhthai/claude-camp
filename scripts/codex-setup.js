@@ -437,7 +437,7 @@ async function status(project, env = process.env, { list, sandbox = inSandbox } 
 function confidentialPlan(op, dirs, env) {
   const old = cx.registry(env), p = places(env), notes = [], home = cx.real(env.HOME || env.USERPROFILE || os.homedir());
   const list = dirs.map((d) => {
-    let dir; try { dir = fs.realpathSync.native(d); } catch { dir = path.resolve(d); } // native: the folder's own letter case
+    const dir = cx.real(d);
     if (op === 'add' && !(fs.existsSync(dir) && fs.statSync(dir).isDirectory())) throw new Error(`not a folder: ${d}`);
     if (dir === home || cx.within(dir, home) || dir === path.parse(dir).root) throw new Error(`${dir} holds your whole home folder; name the project folders instead`);
     return dir;

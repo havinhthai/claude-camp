@@ -23,7 +23,8 @@ const RECENT_MS = 10 * 60 * 1000;
 const read = (f) => fs.readFileSync(f, 'utf8');
 const tryRead = (f) => { try { return read(f); } catch { return null; } };
 const json = (f) => { try { return JSON.parse(read(f)); } catch { return null; } };
-const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+// native: one name per folder, whatever letter case (macOS, Windows) or short name (RUNNER~1) it was typed in
+const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 // The hook runs OUTSIDE Codex's sandbox and reads files the model can write: a link that leaves the project
 // would carry a denied file past the read barrier, so nothing here follows one.
 const within = (dir, f) => real(f).startsWith(real(dir) + path.sep);
