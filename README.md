@@ -241,7 +241,9 @@ node <claude-camp>/scripts/camp.js codex remove              # everything camp a
 
 ### Shared memory
 
-With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool starts a session with what both recorded about this project. Its search tool covers every project on the machine, so the `camp` profile turns it off in Codex; Claude Code keeps it. Plain `codex` (without `-p camp`) still has it. This removes the tool; it doesn't lock the data: claude-mem's database stays readable to any program you run, Codex included.
+With claude-mem ≥13.37.0 installed for both tools (`npx claude-mem install --ide codex-cli`), each tool starts a session with what both recorded about this project. Its search tool covers every project on the machine, so the `camp` profile turns it off in Codex; Claude Code keeps it. Plain `codex` (without `-p camp`) still has it. This removes the tool; it doesn't lock the data. Asked about another project, Codex still found its way through claude-mem's local API, its database, and the other project's folder: its sandbox limits where it writes, not what it reads. Keep that in mind before you opt in any project on a machine that also holds confidential ones.
+
+On macOS 27, Codex gets no memory until claude-mem's launcher is rebuilt: `bun upgrade` (1.4.1 or newer), then `npx claude-mem install`. `CLAUDE_MEM_LAUNCHER=node` fixes Claude Code only.
 
 ## Optional tools
 
