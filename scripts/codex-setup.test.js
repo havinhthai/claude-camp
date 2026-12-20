@@ -137,6 +137,31 @@ test('a script edited after install is flagged, never overwritten or deleted wit
   assert.strictEqual(setup.copyState(...setup.shipped(w.p).copies[0]), 'current');
 });
 
+test('camp\'s block in AGENTS.md: the user\'s edits survive every update, --force replaces them, an old text of camp\'s is updated', async () => {
+  const w = world();
+  install(w);
+  const shipped = read(w.p.agents), mine = shipped.replace('If this project', 'Only for software work. If this project');
+  const agents = async () => (await setup.status(w.project, w.env, { list: async () => [] })).split('\n').find((l) => l.includes(w.p.agents));
+  assert.strictEqual(await agents(), undefined);
+  fs.writeFileSync(w.p.agents, mine);
+  assert.match(await agents(), /your edits/);
+  assert.ok(install(w).notes.some((n) => n.includes(w.p.agents) && n.includes('--force')));
+  barrier(w); list(w, 'add', path.join(w.home, 'secret')); barrier(w, false);
+  assert.strictEqual(read(w.p.agents), mine, 'kept by install, barrier and confidential');
+  install(w, { force: true });
+  assert.strictEqual(read(w.p.agents), shipped);
+
+  const old = '<!-- claude-camp:start -->\nOlder text.\n<!-- claude-camp:end -->\n';
+  fs.writeFileSync(w.p.agents, old);
+  fs.writeFileSync(w.p.state, JSON.stringify({ ...JSON.parse(read(w.p.state)), block: old.trim() }));
+  install(w);
+  assert.ok(!read(w.p.agents).includes('Older text.'), 'camp\'s own earlier text is not an edit');
+
+  fs.writeFileSync(w.p.agents, mine);
+  assert.ok(remove(w).notes.some((n) => n.includes(w.p.agents) && n.includes('backup')));
+  assert.strictEqual(read(w.p.agents), USER['AGENTS.md']);
+});
+
 test('a failing check puts everything back', () => {
   const w = world(), before = w.snap();
   assert.throws(() => setup.apply(setup.installPlan(w.project, w.env), w.env, () => 'bad key'), /rejects the new configuration: bad key[\s\S]*put back/);

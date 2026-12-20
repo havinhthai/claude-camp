@@ -551,7 +551,7 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 | Denying `~/.codex` whole with exceptions | Node can't start scripts below it (camp's, a skill's), and a pattern deny beats every exception; hence a list of names |
 | The hook on a 100 MB transcript | 0.2 s |
 
-**For v1.5.2, measured, not built:**
+**For a later release, measured, not built:**
 - **claude-mem API token instead of closed local ports.** On a separate worker with `CLAUDE_MEM_LOCAL_API_TOKEN` set, every data route answered 401 without the token (also with a localhost `Origin`) and 200 with it; only `/api/health` and the empty viewer page stay open. The token sits in `~/.claude-mem/settings.json`, which the barrier denies. Dev servers could then stay reachable with a confidential list. Two things to settle: it changes claude-mem's own settings, and every *other* local service (a browser's debugging port, another memory server) becomes reachable again.
 - **Allowed domains.** Codex's proxy accepts them: `[permissions.camp.network.domains] "registry.npmjs.org" = "allow"`, with `enabled = true` and the `network_proxy` feature. Under an active deny, `npm install`, `gh api` and `git` over HTTPS worked for allowed domains; other sites, a direct connection, claude-mem's port and Git over SSH stayed blocked. The risks: an allowed github.com is also a way to send data out, `gh` needs its login (`~/.config/gh` is denied), and the proxy is still an experimental feature.
 
@@ -560,3 +560,9 @@ Persona 7,533 → 7,549 chars and core.md 1,551 → 1,550, after trimming two re
 - A worktree created outside its project after the last `codex install` is open until the next one. `status` reports it as a missing entry.
 - The deny entries name the confidential folders, and Codex tells its model about them: names are visible, contents are not.
 - Linux and Windows: the settings are written and `status` runs the same proof, but nobody has measured the barrier there.
+
+## 31. An edited block in `~/.codex/AGENTS.md` is the user's ✅ v1.5.2
+
+**Problem:** camp compared its copied files with their stamp before updating them, but not its block in `AGENTS.md`. A user had narrowed that block to software work; the dry run for opting in a second project showed camp's original text going back over it. `codex barrier` and `codex confidential` use the same plan. The diff showed the change, but nothing said it was a local edit.
+
+**Shipped:** `state.json` records the block camp wrote. Anything else between the markers counts as the user's edit: kept, with a note, unless `--force`. `status` names an edited block and warns about a missing or outdated one. `codex remove` still takes the block out, because it only checks camp's hook, and says that the backup holds the edited text. The block's text is the same in v1.5.0 and v1.5.1, so an unedited block from either is recognised without the record.

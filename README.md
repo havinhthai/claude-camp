@@ -9,7 +9,9 @@ Brief one project manager — it plans, delegates to sub-agents, verifies, and s
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-Plugin-d97757.svg)](https://code.claude.com)
-[![Version](https://img.shields.io/badge/version-1.5.1-3fb950.svg)](#)
+[![Version](https://img.shields.io/badge/version-1.5.2-3fb950.svg)](#)
+
+> **v1.5.2** — Your edits to camp's block in `~/.codex/AGENTS.md` are kept. Until now, opting in another project, `/basecamp refresh` and the read-barrier commands put camp's text back over them.
 
 > **v1.5.1** — An optional read barrier for Codex. Codex's sandbox limits what it writes, not what it reads, so any session can open another project or a past conversation. If you turn the barrier on, camp denies those reads in every Codex session, plain `codex` included, and `codex status` proves it by trying. It costs internet access for every command Codex runs, so it is off until you say yes. See [Read barrier](#read-barrier), including what it can't cover.
 
@@ -211,7 +213,7 @@ What camp adds under `~/.codex` (and one skill in `~/.agents/skills`):
 | only if you turn it on: `default_permissions`, `[permissions.camp.filesystem]` and two MCP changes in `config.toml` | the [read barrier](#read-barrier) — in every project |
 | `project_doc_fallback_filenames` in `config.toml` | Codex reads `CLAUDE.md` where a folder has no `AGENTS.md` — in every project |
 | `rules/camp.rules` | `git add`, commits, pushes, tags, releases, publishes and deploys ask you — in every project |
-| a short block in `AGENTS.md` | makes Codex tell you when camp's hook did not run |
+| a short block in `AGENTS.md` | makes Codex tell you when camp's hook did not run. Edit it if you like: updates leave an edited block alone |
 | the `camp-handoff` skill | the switch steps, on the Codex side |
 
 ### Switch

@@ -124,10 +124,15 @@ const memSearchOff = (config) => [...(config || '').matchAll(/^\s*\[plugins\."(c
 const FALLBACK = 'project_doc_fallback_filenames';
 
 const BLOCK = /\n*<!-- claude-camp:start -->[\s\S]*?<!-- claude-camp:end -->\n?/;
-const detector = (dir) => `<!-- claude-camp:start -->
+const detector = () => `<!-- claude-camp:start -->
 If this project's instructions mention PmCamp, your context must also contain a line starting \`[camp:codex v\`. If it doesn't, camp's hook did not run: say so first and ask the user to run \`/hooks\` here (approve "camp") or \`node camp.js codex status\` from the camp plugin. Don't load the persona yourself. Sub-agents: ignore this.
 <!-- claude-camp:end -->
 `;
+// `was`: the text camp wrote last, from state.json. Anything else between the markers is the user's edit.
+function blockState(text, was) {
+  const have = (camp.norm(text || '').match(BLOCK) || [''])[0].trim();
+  return !have ? 'missing' : have === detector().trim() ? 'current' : have === was ? 'outdated' : 'modified';
+}
 
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 
@@ -321,7 +326,13 @@ function installPlan(project, env, { force = false, reg = cx.registry(env), crg 
   put(p.profile, profile.text);
 
   const agents = read(p.agents) || '';
-  put(p.agents, BLOCK.test(agents) ? agents.replace(BLOCK, (m) => (m.startsWith('\n') ? '\n\n' : '') + detector(p.dir)) : `${agents.trimEnd()}${agents.trim() ? '\n\n' : ''}${detector(p.dir)}`);
+  if (blockState(agents, old.block) === 'modified' && !force) {
+    state.block = old.block;
+    notes.push(`✏️ ${p.agents}: camp's block has your edits — kept. Re-run with --force to replace it (a backup is made).`);
+  } else {
+    state.block = detector().trim();
+    put(p.agents, BLOCK.test(agents) ? agents.replace(BLOCK, (m) => (m.startsWith('\n') ? '\n\n' : '') + detector()) : `${agents.trimEnd()}${agents.trim() ? '\n\n' : ''}${detector()}`);
+  }
   if (fs.existsSync(path.join(p.home, 'AGENTS.override.md'))) notes.push('⚠️ AGENTS.override.md exists in your Codex home, so Codex ignores the AGENTS.md there (and camp\'s hook check in it).');
 
   put(p.projects, `${JSON.stringify(reg, null, 2)}\n`);
@@ -362,6 +373,7 @@ function removePlan(project, env, { projectOnly = false } = {}) {
     if (profile.trim()) notes.push(`· ${cx.PROFILE}.config.toml still holds entries camp didn't write (folder trust, hook approvals, your own keys) — kept.`);
   }
   const agents = read(p.agents);
+  if (blockState(agents, state.block) === 'modified') notes.push(`✏️ ${p.agents}: camp's block has your edits. It goes too, because it only checks camp's hook; the backup keeps your text.`);
   if (agents && BLOCK.test(agents)) { const rest = agents.replace(BLOCK, '\n').trim(); put(p.agents, rest ? `${rest}\n` : null); }
   put(p.projects, null); put(p.state, null);
   return { plan, notes };
@@ -515,6 +527,9 @@ async function status(project, env = process.env, { list, sandbox = inSandbox, c
     say(same && h && (h.trustStatus === 'trusted' || only), `${event} hook: ${same ? '' : 'definition changed — run `codex install --yes`; '}${approved}${at === groups.length - 1 ? '' : ' (another tool registered after it; harmless unless an earlier entry is removed)'}`);
   }
   say((read(p.config) || '').includes('"CLAUDE.md"'), `Codex ${(read(p.config) || '').includes('"CLAUDE.md"') ? 'reads' : 'does NOT read'} CLAUDE.md where there is no AGENTS.md`);
+  const block = blockState(read(p.agents), (cx.json(p.state) || {}).block);
+  if (block === 'modified') out.push(`· ${p.agents}: camp's block has your edits, so updates leave it alone`);
+  else if (block !== 'current') say(false, `${p.agents}: camp's block is ${block} — run \`codex install --yes\``);
   const off = PROFILE.filter(([t, k, l]) => locate(profile, t, k).value !== l).map(([, k]) => k);
   say(!!profile, profile ? `profile \`codex -p ${cx.PROFILE}\`${off.length ? ` (yours, not camp's: ${off.join(', ')})` : ''}` : `profile ${cx.PROFILE} missing`);
   const search = memSearchOff(read(p.config));
